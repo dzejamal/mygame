@@ -13,6 +13,9 @@ registry.items = {}      -- registry.items[isim] = eşya
 registry.blocks = {}     -- registry.blocks[id] = blok
 registry.byName = {}     -- registry.byName[isim] = blok
 registry.startKit = {}   -- yeni oyuncunun başlangıç eşyaları ({item=, count=} listesi)
+registry.stations = {}   -- registry.stations[blokİsmi] = { title = "Craft Table" }   (craft istasyonları)
+registry.recipes = {}    -- registry.recipes[eşyaİsmi] = tarif
+registry.recipeList = {} -- tarifler content.lua'da yazıldığı sırayla
 registry.layers = { "base", "ground", "elevation" }   -- çizim sırası (alttan üste)
 
 -- kategori kodları (id'nin son iki hanesi)
@@ -23,6 +26,8 @@ registry.codes = {
     seeds = 14, plants = 15, walls = 16,
     grounds = 17,      -- zemin blokları (grass, dirt, sand ...)       [öneri, istersen değiştir]
     naturals = 18,     -- doğal bloklar (ağaç, maden damarı ...)       [öneri, istersen değiştir]
+    ammo = 19, rangedweapons = 20, stations = 21, armor = 22, food = 23,
+    medical = 24, electronics = 25, attachments = 26, lights = 27, misc = 28,
 }
 
 local idOwner = {}       -- id -> isim (çakışma kontrolü)
@@ -212,6 +217,54 @@ function registry.meleeweapon(...)
     item.attack = attack
 end
 
+-- mermi, elektronik, eklenti, ışık, çeşitli: (id, isim, renk, etiket [, stack])   kategori 19, 25, 26, 27, 28
+registry.ammo = resourceKind("ammo", "ammo")
+registry.electronic = resourceKind("electronics", "electronic")
+registry.attachment = resourceKind("attachments", "attachment")
+registry.light = resourceKind("lights", "light")
+registry.misc = resourceKind("misc", "misc")
+
+-- yemek ve ilaç: (id, isim, can, renk, etiket [, stack])   can = yenince dolan can. kategori 23, 24
+local function healKind(category, itemType)
+    return function(...)
+        local d = readArgs({ "id", "name", "heal", "color", "label", "stack" }, ...)
+        local item = baseItem(d, category, itemType, stackOf(d))
+        checkPositive(d.heal, "can (heal)", d.name)
+        item.heal = d.heal
+    end
+end
+registry.food = healKind("food", "food")
+registry.medical = healKind("medical", "medical")
+
+-- zırh seti: (id, isim, canBonusu, renk, etiket)   giyince maksimum can bu kadar artar. kategori 22. Tek yığın.
+function registry.armor(...)
+    local d = readArgs({ "id", "name", "bonus", "color", "label" }, ...)
+    local item = baseItem(d, "armor", "armor", 1)
+    checkPositive(d.bonus, "can bonusu (bonus)", d.name)
+    item.bonus = d.bonus
+end
+
+-- ateşli silah / yay: (id, isim, hasar, menzil, bekleme, dayanıklılık, mermi, renk, etiket)   kategori 20
+-- hasar = vuruş başına hasar (silahın kendisi belirler, mermi hasar vermez). menzil HÜCRE cinsinden.
+-- bekleme = iki atış arası saniye. mermi = kullandığı mermi eşyası (yazı, ya da birden çok için liste).
+function registry.rangedweapon(...)
+    local d = readArgs({ "id", "name", "damage", "range", "cooldown", "durability", "ammo", "color", "label" }, ...)
+    local item = baseItem(d, "rangedweapons", "rangedweapon", 1)
+    checkPositive(d.damage, "hasar (damage)", d.name)
+    checkPositive(d.range, "menzil (range, hücre)", d.name)
+    checkPositive(d.cooldown, "bekleme (cooldown)", d.name)
+    checkPositive(d.durability, "dayanıklılık (durability)", d.name)
+    local ammo = d.ammo
+    if type(ammo) == "string" then
+        ammo = { ammo }
+    end
+    if type(ammo) ~= "table" or #ammo == 0 then
+        fail("'" .. d.name .. "' için mermi (ammo) yazmalısın")
+    end
+    item.durability = d.durability
+    item.ranged = { damage = d.damage, range = d.range * 32, cooldown = d.cooldown, ammo = ammo, where = where() }
+end
+
 -- tohum: (id, isim, gün, renk, etiket [, stack])   gün = tam büyümesi için kaç gün
 function registry.seed(...)
     local d = readArgs({ "id", "name", "days", "color", "label", "stack" }, ...)
@@ -271,6 +324,23 @@ local function addBlock(d, category)
     end
 end
 
+-- craft istasyonu: (id, isim, başlık, renk, can, alet [, etiket])   kategori 21, elevation katmanı, katı
+-- Yere konur, E ile açılır. Hangi tariflerin burada yapılacağı 'recipe' satırlarında yazılır (istasyon = bu isim).
+function registry.station(...)
+    local d = readArgs({ "id", "name", "title", "color", "health", "tool", "label" }, ...)
+    d.layer, d.solid, d.stack = "elevation", true, 16
+    if type(d.title) ~= "string" then
+        fail("istasyon '" .. tostring(d.name) .. "' için başlık (title) yazmalısın")
+    end
+    if d.health == nil then
+        fail("istasyon '" .. tostring(d.name) .. "' için can (health) yazmalısın")
+    end
+    addBlock(d, "stations")
+    registry.blocks[d.id].station = d.name
+    registry.blocks[d.id].label = d.label or defaultLabel(d.name)
+    registry.stations[d.name] = { title = d.title }
+end
+
 -- duvar: (id, isim, renk, can, alet [, düşen, etiket, stack])   elevation katmanı, katı
 function registry.wall(...)
     local d = readArgs({ "id", "name", "color", "health", "tool", "drop", "label", "stack" }, ...)
@@ -312,6 +382,53 @@ function registry.block(d)
     addBlock(d, nil)
 end
 
+-- TARİF: recipe(çıkanEşya, istasyon, "malzeme sayı, malzeme sayı" [, verim, süre])
+--   istasyon: "hand" (envanterden, istasyonsuz) ya da bir istasyon bloğunun ismi ("crafttable", "furnace" ...).
+--             Birden çok yerde yapılacaksa boşlukla yaz: "hand crafttable".
+--   verim:  bir seferde kaç tane çıkar (varsayılan 1).     süre: saniye (varsayılan 3).
+-- Aynı eşya için tek tarif tanımlanabilir.
+function registry.recipe(output, stationText, inputText, yield, seconds)
+    local at = where()
+    if registry.recipes[output] then
+        error(at .. ": '" .. tostring(output) .. "' için zaten tarif var", 0)
+    end
+    local stations = {}
+    for word in tostring(stationText):gmatch("%S+") do
+        stations[#stations + 1] = word
+    end
+    if #stations == 0 then
+        error(at .. ": '" .. tostring(output) .. "' tarifinde istasyon yazılmamış", 0)
+    end
+    local inputs = {}
+    if type(inputText) == "table" then
+        inputs = inputText
+    else
+        for item, count in tostring(inputText):gmatch("([%a_][%w_]*)%s+(%d+)") do
+            inputs[#inputs + 1] = { item = item, count = tonumber(count) }
+        end
+    end
+    if #inputs == 0 then
+        error(at .. ": '" .. tostring(output) .. "' tarifinde malzeme yok ya da yanlış yazılmış (örnek: \"stick 2, stone 3\")", 0)
+    end
+    local r = { output = output, stations = stations, inputs = inputs,
+                yield = yield or 1, time = seconds or 3, where = at }
+    registry.recipes[output] = r
+    registry.recipeList[#registry.recipeList + 1] = r
+end
+
+-- istasyondaki (ya da "hand") tarifler, content.lua'daki sırayla
+function registry.recipesFor(station)
+    local list = {}
+    for _, r in ipairs(registry.recipeList) do
+        for _, st in ipairs(r.stations) do
+            if st == station then
+                list[#list + 1] = r
+            end
+        end
+    end
+    return list
+end
+
 -- yeni oyuncunun başlangıç eşyası: kit("stone_wall", 16)
 function registry.kit(itemName, count)
     registry.startKit[#registry.startKit + 1] = { item = itemName, count = count or 1, where = where() }
@@ -334,6 +451,42 @@ function registry.finish()
                 error("blok '" .. block.name .. "' '" .. block.tool .. "' aletiyle kırılacak ama bu tipte alet tanımlı değil", 0)
             end
         end
+    end
+    for _, item in pairs(registry.items) do
+        if item.ranged then
+            for _, ammo in ipairs(item.ranged.ammo) do
+                if registry.items[ammo] == nil or registry.items[ammo].category ~= "ammo" then
+                    error(item.ranged.where .. ": '" .. item.name .. "' silahının mermisi '" .. tostring(ammo) .. "' tanımlı bir mermi değil", 0)
+                end
+            end
+            item.ranged.where = nil
+        end
+    end
+    for _, r in ipairs(registry.recipeList) do
+        local out = registry.items[r.output]
+        if out == nil then
+            error(r.where .. ": tarifin çıkardığı '" .. r.output .. "' diye bir eşya yok", 0)
+        end
+        if type(r.yield) ~= "number" or r.yield < 1 or r.yield % 1 ~= 0 or r.yield > out.stack then
+            error(r.where .. ": '" .. r.output .. "' verimi 1 ile " .. out.stack .. " arasında tam sayı olmalı", 0)
+        end
+        if type(r.time) ~= "number" or r.time < 0 then
+            error(r.where .. ": '" .. r.output .. "' süresi sıfır ya da pozitif sayı olmalı", 0)
+        end
+        for _, st in ipairs(r.stations) do
+            if st ~= "hand" and registry.stations[st] == nil then
+                error(r.where .. ": '" .. r.output .. "' tarifindeki istasyon '" .. st .. "' tanımlı değil (hand ya da bir station)", 0)
+            end
+        end
+        for _, input in ipairs(r.inputs) do
+            if registry.items[input.item] == nil then
+                error(r.where .. ": '" .. r.output .. "' tarifindeki malzeme '" .. input.item .. "' tanımlı değil", 0)
+            end
+            if input.count < 1 then
+                error(r.where .. ": '" .. r.output .. "' tarifinde '" .. input.item .. "' sayısı 1 ya da daha fazla olmalı", 0)
+            end
+        end
+        r.where = nil
     end
     for _, entry in ipairs(registry.startKit) do
         local item = registry.items[entry.item]

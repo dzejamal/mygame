@@ -1,25 +1,169 @@
--- Hotbar ve envanter paneli çizimi (şimdilik sadece görünüm).
--- Slotlar: 1-8 hotbar (altta), 9-24 E ile açılan panel (hotbar'ın üstünde, 2 sıra).
+-- Hotbar, envanter paneli ve craft paneli çizimi.
+--   Slotlar: 1-8 hotbar (altta), 9-24 TAB ile açılan envanter paneli (hotbar'ın üstünde, 2 sıra).
+--   TAB: envanter + soldaki "elle craft" listesi.   E: yakındaki istasyonun kendi craft menüsü.
+--   Craft paneli solda: tarif listesi, seçilen tarifin malzemeleri, CRAFT / CANCEL düğmeleri.
 local ui = {}
 
 local game = require "game"
 local items = require "items"
+local registry = require "registry"
 
-ui.open = false
-ui.picked = nil    -- taşımak için seçilen slot (yoksa nil)
+ui.open = false        -- envanter paneli (TAB)
+ui.picked = nil        -- taşımak için seçilen slot (yoksa nil)
+ui.station = nil       -- açık istasyon menüsü: blok ismi ("crafttable" ...), yoksa nil
+ui.selected = nil      -- craft listesinde seçili tarif (çıkan eşyanın ismi)
+ui.scroll = 0          -- craft listesi kaç satır kaydırıldı
 
 local SLOT = 48
 local GAP = 4
 local COLS = 8
 
+-- ---------------------------------------------------------------- menü durumu
+
+-- TAB: envanteri aç/kapat. İstasyon menüsü açıksa onu kapatıp envanteri açar.
 function ui.toggle()
-    ui.open = not ui.open
+    if ui.station then
+        ui.station = nil
+        ui.open = true
+    else
+        ui.open = not ui.open
+    end
+    ui.picked = nil
+end
+
+-- E: istasyon menüsünü aç (envanter kapanır, ikisi karışmaz)
+function ui.openStation(name)
+    ui.station = name
+    ui.open = false
+    ui.picked = nil
+end
+
+function ui.closeAll()
+    ui.station = nil
+    ui.open = false
     ui.picked = nil
 end
 
 function ui.cancel()
     ui.picked = nil
 end
+
+local function craftVisible()
+    return ui.open or ui.station ~= nil
+end
+
+-- açık menünün tarif listesi (envanter: "hand", istasyon: o istasyonun tarifleri)
+local listCache, listKey = {}, nil
+local function recipeList()
+    local key = ui.station or (ui.open and "hand") or nil
+    if key == nil then
+        return listCache
+    end
+    if listKey ~= key then
+        listKey = key
+        listCache = registry.recipesFor(key)
+        ui.scroll = 0
+        ui.selected = listCache[1] and listCache[1].output or nil
+    end
+    return listCache
+end
+
+local function prettyName(name)
+    return (name:gsub("_", " "))
+end
+
+-- ---------------------------------------------------------------- yerleşim
+
+local function hotbarOrigin()
+    local width = COLS * SLOT + (COLS - 1) * GAP
+    return (love.graphics.getWidth() - width) / 2, love.graphics.getHeight() - SLOT - 8
+end
+
+-- i. slotun sol üst köşesi
+function ui.slotPosition(i)
+    local hx, hy = hotbarOrigin()
+    if i <= COLS then
+        return hx + (i - 1) * (SLOT + GAP), hy
+    end
+    local k = i - COLS - 1
+    local row = math.floor(k / COLS)       -- 0: hotbar'ın hemen üstü, 1: onun üstü
+    local col = k % COLS
+    return hx + col * (SLOT + GAP), hy - 10 - SLOT - row * (SLOT + GAP)
+end
+
+local function panelRect()
+    local hx, hy = hotbarOrigin()
+    local width = COLS * SLOT + (COLS - 1) * GAP
+    local top = hy - 10 - SLOT - (SLOT + GAP) - 26
+    return hx - 8, top, width + 16, (hy - 4) - top
+end
+
+-- craft paneli: solda, envanter panelinin üstünde (iki panel üst üste binmez)
+local function craftRect()
+    local _, invTop = panelRect()
+    local x, y = 8, 66
+    return x, y, 420, math.max(220, invTop - 8 - y)
+end
+
+local ROW = 24
+
+-- liste: sol sütun. Dönüş: x, y, genişlik, görünen satır sayısı
+local function listRect()
+    local px, py, pw, ph = craftRect()
+    return px + 8, py + 34, 188, math.floor((ph - 44) / ROW)
+end
+
+-- detay: sağ sütun (x, y, genişlik, yükseklik)
+local function detailRect()
+    local px, py, pw, ph = craftRect()
+    return px + 204, py + 34, pw - 212, ph - 42
+end
+
+local function buttonRects()
+    local dx, dy, dw, dh = detailRect()
+    local by = dy + dh - 30
+    return { dx, by, 110, 28 }, { dx + 118, by, 84, 28 }      -- CRAFT, CANCEL
+end
+
+local function inside(x, y, rx, ry, rw, rh)
+    return x >= rx and x < rx + rw and y >= ry and y < ry + rh
+end
+
+-- mouse (x, y) hangi slotun üstünde? (yoksa nil)
+function ui.slotAt(x, y)
+    local count = ui.open and game.slotCount or game.hotbarSize
+    for i = 1, count do
+        local sx, sy = ui.slotPosition(i)
+        if x >= sx and x < sx + SLOT and y >= sy and y < sy + SLOT then
+            return i
+        end
+    end
+    return nil
+end
+
+-- mouse arayüzün üstünde mi? (üstündeyse dünyaya tıklanmaz)
+function ui.overUi(x, y)
+    if ui.slotAt(x, y) then
+        return true
+    end
+    if ui.open then
+        local px, py, pw, ph = panelRect()
+        if inside(x, y, px, py, pw, ph) then
+            return true
+        end
+    end
+    if craftVisible() then
+        local px, py, pw, ph = craftRect()
+        if inside(x, y, px, py, pw, ph) then
+            return true
+        end
+    end
+    local hx, hy = hotbarOrigin()
+    local width = COLS * SLOT + (COLS - 1) * GAP
+    return x >= hx and x < hx + width and y >= hy and y < hy + SLOT
+end
+
+-- ---------------------------------------------------------------- tıklama
 
 -- Slota sol tık. Yapılacak işi döndürür:
 --   "select", slot  -> hotbar slotunu seç (panel kapalıyken hotbar'a tıklandı)
@@ -48,57 +192,68 @@ function ui.click(slot)
     return "move", from, slot
 end
 
-local function hotbarOrigin()
-    local width = COLS * SLOT + (COLS - 1) * GAP
-    return (love.graphics.getWidth() - width) / 2, love.graphics.getHeight() - SLOT - 8
-end
-
--- i. slotun sol üst köşesi
-function ui.slotPosition(i)
-    local hx, hy = hotbarOrigin()
-    if i <= COLS then
-        return hx + (i - 1) * (SLOT + GAP), hy
+-- seçili tarif şu an yapılabilir mi? (iş yoksa, malzeme varsa, çıkan eşya sığıyorsa)
+local function selectedState()
+    local r = ui.selected and registry.recipes[ui.selected]
+    if r == nil then
+        return nil
     end
-    local k = i - COLS - 1
-    local row = math.floor(k / COLS)       -- 0: hotbar'ın hemen üstü, 1: onun üstü
-    local col = k % COLS
-    return hx + col * (SLOT + GAP), hy - 10 - SLOT - row * (SLOT + GAP)
+    if game.hud.job then
+        return r, false, "busy"
+    end
+    local ok, why = game.canCraft(game.hud.slots, r)
+    return r, ok, why
 end
 
-local function panelRect()
-    local hx, hy = hotbarOrigin()
-    local width = COLS * SLOT + (COLS - 1) * GAP
-    local top = hy - 10 - SLOT - (SLOT + GAP) - 26
-    return hx - 8, top, width + 16, (hy - 4) - top
-end
+-- Craft panelinde sol tık. Yapılacak işi döndürür:
+--   "craft", çıkanEşya, istasyon   -> CRAFT'a basıldı (istasyon: "hand" ya da blok ismi)
+--   "cancel"                       -> CANCEL'a basıldı
+--   nil                            -> liste seçimi değişti ya da boş yere tıklandı
+function ui.craftClick(x, y)
+    if not craftVisible() then
+        return nil
+    end
+    local list = recipeList()
+    local px, py, pw, ph = craftRect()
+    if not inside(x, y, px, py, pw, ph) then
+        return nil
+    end
 
--- mouse (x, y) hangi slotun üstünde? (yoksa nil)
-function ui.slotAt(x, y)
-    local count = ui.open and game.slotCount or game.hotbarSize
-    for i = 1, count do
-        local sx, sy = ui.slotPosition(i)
-        if x >= sx and x < sx + SLOT and y >= sy and y < sy + SLOT then
-            return i
+    local lx, ly, lw, rows = listRect()
+    if inside(x, y, lx, ly, lw, rows * ROW) then
+        local i = ui.scroll + math.floor((y - ly) / ROW) + 1
+        if list[i] then
+            ui.selected = list[i].output
         end
+        return nil
+    end
+
+    local craftBtn, cancelBtn = buttonRects()
+    if inside(x, y, craftBtn[1], craftBtn[2], craftBtn[3], craftBtn[4]) then
+        local r, ok = selectedState()
+        if r and ok then
+            return "craft", r.output, ui.station or "hand"
+        end
+    elseif inside(x, y, cancelBtn[1], cancelBtn[2], cancelBtn[3], cancelBtn[4]) and game.hud.job then
+        return "cancel"
     end
     return nil
 end
 
--- mouse arayüzün üstünde mi? (üstündeyse dünyaya tıklanmaz)
-function ui.overUi(x, y)
-    if ui.slotAt(x, y) then
-        return true
+-- fare tekerleği: craft listesini kaydır
+function ui.wheel(dy, x, y)
+    if not craftVisible() then
+        return
     end
-    if ui.open then
-        local px, py, pw, ph = panelRect()
-        if x >= px and x < px + pw and y >= py and y < py + ph then
-            return true
-        end
+    local list = recipeList()
+    local lx, ly, lw, rows = listRect()
+    if inside(x, y, lx, ly, lw, rows * ROW) then
+        local maxScroll = math.max(0, #list - rows)
+        ui.scroll = math.max(0, math.min(maxScroll, ui.scroll - (dy > 0 and 3 or -3)))
     end
-    local hx, hy = hotbarOrigin()
-    local width = COLS * SLOT + (COLS - 1) * GAP
-    return x >= hx and x < hx + width and y >= hy and y < hy + SLOT
 end
+
+-- ---------------------------------------------------------------- çizim
 
 local function drawSlot(i, selected, hovered)
     local x, y = ui.slotPosition(i)
@@ -162,14 +317,165 @@ local function drawHealth()
     end
 end
 
+-- craft sürerken can çubuğunun altında küçük ilerleme çubuğu (menü kapalıyken de görünür)
+local function drawJobHud()
+    local output, fraction = game.jobProgress()
+    if output == nil then
+        return
+    end
+    local x, y, w = 12, 36, 200
+    love.graphics.setColor(0, 0, 0, 0.6)
+    love.graphics.rectangle("fill", x - 2, y - 2, w + 4, 22)
+    love.graphics.setColor(0.3, 0.7, 1)
+    love.graphics.rectangle("fill", x, y + 10, w * fraction, 8)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.print("Crafting " .. prettyName(output), x + 2, y - 1)
+end
+
+-- eşyanın kısa özelliği (listede seçilince altında görünür)
+local function statsLine(item)
+    if item.attack then
+        return string.format("Damage %d   Range %.1f cells", item.attack.damage, item.attack.range / 32)
+    elseif item.ranged then
+        return string.format("Damage %d   Range %d cells", item.ranged.damage, math.floor(item.ranged.range / 32))
+    elseif item.strength and item.durability then
+        return string.format("Strength %d   Durability %d", item.strength, item.durability)
+    elseif item.bonus then
+        return "+" .. item.bonus .. " max HP"
+    elseif item.heal then
+        return "Heals " .. item.heal .. " HP"
+    elseif item.places and registry.stations[item.places] then
+        return "Craft station (place it, press E)"
+    elseif item.places then
+        return "Placeable block"
+    end
+    return ""
+end
+
+local function drawButton(rect, label, enabled)
+    love.graphics.setColor(enabled and 0.2 or 0.15, enabled and 0.55 or 0.15, enabled and 0.25 or 0.15, 0.9)
+    love.graphics.rectangle("fill", rect[1], rect[2], rect[3], rect[4])
+    love.graphics.setColor(1, 1, 1, enabled and 1 or 0.35)
+    love.graphics.rectangle("line", rect[1], rect[2], rect[3], rect[4])
+    love.graphics.printf(label, rect[1], rect[2] + 7, rect[3], "center")
+end
+
+local function drawCraftPanel()
+    local list = recipeList()
+    local px, py, pw, ph = craftRect()
+    love.graphics.setColor(0, 0, 0, 0.55)
+    love.graphics.rectangle("fill", px, py, pw, ph)
+    love.graphics.setColor(1, 1, 1)
+    local title = ui.station and registry.stations[ui.station] and registry.stations[ui.station].title or "Crafting (hands)"
+    love.graphics.print(title, px + 8, py + 8)
+    love.graphics.setColor(1, 1, 1, 0.35)
+    love.graphics.print(ui.station and "E / ESC: close" or "E near a station: its menu", px + pw - 150, py + 8)
+
+    -- liste
+    local mx, my = -1, -1
+    if love.mouse then
+        mx, my = love.mouse.getPosition()
+    end
+    local lx, ly, lw, rows = listRect()
+    for row = 1, rows do
+        local recipe = list[ui.scroll + row]
+        if recipe == nil then
+            break
+        end
+        local item = items.list[recipe.output]
+        local ry = ly + (row - 1) * ROW
+        local can = game.canCraft(game.hud.slots, recipe)
+        if recipe.output == ui.selected then
+            love.graphics.setColor(1, 1, 0, 0.25)
+            love.graphics.rectangle("fill", lx, ry, lw, ROW - 2)
+        elseif inside(mx, my, lx, ry, lw, ROW - 2) then
+            love.graphics.setColor(1, 1, 1, 0.12)
+            love.graphics.rectangle("fill", lx, ry, lw, ROW - 2)
+        end
+        love.graphics.setColor(item.color[1], item.color[2], item.color[3], can and 1 or 0.4)
+        love.graphics.rectangle("fill", lx + 3, ry + 4, 14, 14)
+        love.graphics.setColor(1, 1, 1, can and 1 or 0.45)
+        love.graphics.print(prettyName(recipe.output), lx + 24, ry + 4)
+    end
+    if #list > rows then
+        local top = ly + (ui.scroll / #list) * rows * ROW
+        love.graphics.setColor(1, 1, 1, 0.3)
+        love.graphics.rectangle("fill", lx + lw + 2, top, 3, rows / #list * rows * ROW)
+    end
+
+    -- seçilen tarifin ayrıntısı
+    local dx, dy, dw, dh = detailRect()
+    local r, ok, why = selectedState()
+    if r == nil then
+        love.graphics.setColor(1, 1, 1, 0.5)
+        love.graphics.print("No recipe here", dx, dy)
+        return
+    end
+    local item = items.list[r.output]
+    love.graphics.setColor(item.color)
+    love.graphics.rectangle("fill", dx, dy, 22, 22)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.print(prettyName(r.output), dx + 30, dy + 4)
+    love.graphics.setColor(1, 1, 1, 0.6)
+    love.graphics.print(statsLine(item), dx, dy + 28)
+    love.graphics.print(string.format("Makes x%d   Time %s s", r.yield, tostring(r.time)), dx, dy + 46)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.print("Needs:", dx, dy + 68)
+    for i, input in ipairs(r.inputs) do
+        local have = game.countItem(game.hud.slots, input.item)
+        if have >= input.count then
+            love.graphics.setColor(0.5, 1, 0.5)
+        else
+            love.graphics.setColor(1, 0.45, 0.45)
+        end
+        love.graphics.print(string.format("%s   %d / %d", prettyName(input.item), have, input.count), dx + 8, dy + 68 + i * 17)
+    end
+
+    -- ilerleme + düğmeler
+    local craftBtn, cancelBtn = buttonRects()
+    local output, fraction = game.jobProgress()
+    if output then
+        love.graphics.setColor(0, 0, 0, 0.6)
+        love.graphics.rectangle("fill", dx, craftBtn[2] - 26, dw, 14)
+        love.graphics.setColor(0.3, 0.7, 1)
+        love.graphics.rectangle("fill", dx, craftBtn[2] - 26, dw * fraction, 14)
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.print("Crafting " .. prettyName(output), dx + 4, craftBtn[2] - 26)
+    elseif why == "yer yok" then
+        love.graphics.setColor(1, 0.45, 0.45)
+        love.graphics.print("Inventory full", dx, craftBtn[2] - 22)
+    end
+    drawButton(craftBtn, "CRAFT", ok)
+    if output then
+        drawButton(cancelBtn, "CANCEL", true)
+    end
+end
+
+-- yakında istasyon varsa ve menü kapalıysa küçük ipucu
+local function drawStationHint()
+    if craftVisible() then
+        return
+    end
+    local name = game.nearestStation(game.players[game.me])
+    if name and registry.stations[name] then
+        love.graphics.setColor(1, 1, 1, 0.85)
+        love.graphics.printf("[E] " .. registry.stations[name].title, 0,
+            love.graphics.getHeight() - SLOT - 36, love.graphics.getWidth(), "center")
+    end
+end
+
 function ui.draw()
     drawHealth()
+    drawJobHud()
     local mx, my = -1, -1
     if love.mouse then
         mx, my = love.mouse.getPosition()
     end
     local hovered = ui.slotAt(mx, my)
 
+    if craftVisible() then
+        drawCraftPanel()
+    end
     if ui.open then
         local px, py, pw, ph = panelRect()
         love.graphics.setColor(0, 0, 0, 0.45)
@@ -183,6 +489,7 @@ function ui.draw()
     for i = 1, COLS do
         drawSlot(i, game.hud.selected == i, hovered == i)
     end
+    drawStationHint()
 
     -- taşınmak üzere seçilen eşya fareyi takip eder
     local s = ui.picked and game.hud.slots[ui.picked]

@@ -20,6 +20,16 @@
 --   wall(id, isim, renk, can, alet [, düşen, etiket, stack])  16  elevation katmanı, katı
 --   ground(id, isim, katman, renk [, can, alet, düşen, etiket, stack])   17  base/ground, katı değil
 --   natural(id, isim, renk, can, alet, düşen [, etiket])      18  ağaç, damar gibi; eşyası olmaz
+--   ammo(id, isim, renk, etiket [, stack])                    19  mermi, ok
+--   rangedweapon(id, isim, hasar, menzil, bekleme, dayanıklılık, mermi, renk, etiket)   20  menzil HÜCRE cinsinden
+--   station(id, isim, başlık, renk, can, alet [, etiket])     21  craft istasyonu (blok, E ile açılır)
+--   armor(id, isim, canBonusu, renk, etiket)                  22  giyince maksimum can artar
+--   food / medical(id, isim, can, renk, etiket [, stack])     23 24
+--   electronic / attachment / light / misc(id, isim, renk, etiket [, stack])   25 26 27 28
+--
+-- TARİF:  recipe(çıkanEşya, istasyon, "malzeme sayı, malzeme sayı" [, verim, süre])
+--   istasyon "hand" = envanterden (Tab), ya da bir istasyonun ismi (crafttable, furnace ...); "hand crafttable" = ikisinde de.
+--   Tarifler dosyanın sonundaki 'TARİFLER' bölümünde, listede bu sırayla görünür.
 --
 -- İsimli yazım da olur:  pickaxe{ id = 106, name = "stone_pickaxe", strength = 10, ... }
 -- Genel (kategorisiz) blok:  block{ id=, name=, layer=, color=, solid=, health=, tool=, drop= }
@@ -33,6 +43,10 @@ local axe, pickaxe, shovel, hammer, scissors = R.axe, R.pickaxe, R.shovel, R.ham
 local wateringcan, bucket, fishingrod, meleeweapon = R.wateringcan, R.bucket, R.fishingrod, R.meleeweapon
 local seed, plant = R.seed, R.plant
 local wall, ground, natural, kit = R.wall, R.ground, R.natural, R.kit
+local ammo, rangedweapon, station, armor = R.ammo, R.rangedweapon, R.station, R.armor
+local food, medical = R.food, R.medical
+local electronic, attachment, light, misc = R.electronic, R.attachment, R.light, R.misc
+local recipe = R.recipe
 
 -- ---- 01 doğrudan kaynaklar ---------------------------------------------------------
 directresource(101,  "wood",    { 0.35, 0.2, 0.08 },  "wood")
@@ -45,6 +59,12 @@ directresource(701,  "bone",    { 0.93, 0.9, 0.8 },   "bone")
 directresource(801,  "feather", { 0.95, 0.95, 0.97 }, "fthr")
 directresource(901,  "fiber",   { 0.8, 0.75, 0.5 },   "fibr")
 directresource(1001, "herbs",   { 0.3, 0.7, 0.3 },    "herb")
+directresource(1101, "sand",    { 0.9, 0.82, 0.55 },  "sand")
+directresource(1201, "oil",     { 0.1, 0.08, 0.12 },  "oil")
+directresource(1301, "wool",    { 0.95, 0.93, 0.88 }, "wool")
+directresource(1401, "water",   { 0.3, 0.5, 0.9 },    "watr")
+directresource(1501, "rawmeat", { 0.85, 0.35, 0.35 }, "meat")
+directresource(1601, "rawfish", { 0.5, 0.65, 0.8 },   "fish")
 
 -- ---- 02 işlenmemiş madenler --------------------------------------------------------
 rawore(102, "rawiron",      { 0.6, 0.4, 0.35 },   "riro")
@@ -75,25 +95,160 @@ craftedmaterial(804,  "circuitboard", { 0.1, 0.5, 0.25 },   "crcb")
 craftedmaterial(904,  "battery",      { 0.25, 0.35, 0.7 },  "batt")
 craftedmaterial(1004, "alcohol",      { 0.85, 0.9, 0.95 },  "alco")
 craftedmaterial(1104, "sugar",        { 0.97, 0.97, 0.92 }, "suga")
+craftedmaterial(1204, "wire",         { 0.85, 0.5, 0.3 },   "wire")
+craftedmaterial(1304, "rope",         { 0.75, 0.65, 0.4 },  "rope")
+craftedmaterial(1404, "cloth",        { 0.9, 0.9, 0.95 },   "clth")
+craftedmaterial(1504, "powercable",   { 0.2, 0.2, 0.25 },   "cabl")
 
 -- ---- 05-09 kazma aletleri ----------------------------------------------------------
 --     id   isim          güç  dayan. renk                 etiket
-axe(     105, "stone_axe",     10, 200, { 0.85, 0.5, 0.2 },  "axe")
-pickaxe( 106, "stone_pickaxe", 10, 200, { 0.6, 0.7, 0.85 },  "pick")
-shovel(  107, "stone_shovel",  10, 200, { 0.9, 0.8, 0.3 },   "shov")
+axe(     105, "stone_axe",       10, 200, { 0.85, 0.5, 0.2 },  "axe")
+axe(     205, "iron_axe",        15, 200, { 0.85, 0.6, 0.2 },  "axe")
+axe(     305, "steel_axe",       22, 350, { 0.7, 0.75, 0.85 }, "axe")
+axe(     405, "titanium_axe",    30, 600, { 0.65, 0.7, 0.9 },  "axe")
+
+pickaxe( 106, "stone_pickaxe",   10, 200, { 0.6, 0.7, 0.85 },  "pick")
+pickaxe( 206, "iron_pickaxe",    15, 200, { 0.6, 0.8, 0.85 },  "pick")
+pickaxe( 306, "steel_pickaxe",   22, 350, { 0.55, 0.7, 0.9 },  "pick")
+pickaxe( 406, "titanium_pickaxe", 30, 600, { 0.5, 0.65, 0.95 }, "pick")
+
+shovel(  107, "stone_shovel",    10, 200, { 0.9, 0.8, 0.3 },   "shov")
+shovel(  207, "iron_shovel",     15, 200, { 0.9, 0.9, 0.3 },   "shov")
+shovel(  307, "steel_shovel",    22, 350, { 0.8, 0.9, 0.5 },   "shov")
+shovel(  407, "titanium_shovel", 30, 600, { 0.7, 0.9, 0.6 },   "shov")
+
+hammer(  108, "stone_hammer",    10, 200, { 0.55, 0.55, 0.6 }, "hamr")
+hammer(  208, "iron_hammer",     15, 200, { 0.7, 0.7, 0.75 },  "hamr")
+hammer(  308, "steel_hammer",    22, 350, { 0.6, 0.65, 0.8 },  "hamr")
+hammer(  408, "titanium_hammer", 30, 600, { 0.55, 0.6, 0.85 }, "hamr")
+
+scissors(109, "scissors",        10, 150, { 0.8, 0.8, 0.85 },  "scis")
+
+-- ---- 10-12 sulama kabı, kova, olta ---------------------------------------------------
+--           id   isim                   dayan. hacim  renk                  etiket
+wateringcan( 110, "simple_wateringcan",   10,   10,  { 0.5, 0.6, 0.75 },   "wcan")
+wateringcan( 210, "advanced_wateringcan", 25,   25,  { 0.45, 0.6, 0.85 },  "wcan")
+bucket(      111, "bucket",               200,  8,   { 0.6, 0.62, 0.68 },  "bckt")
+--           id   isim                   dayan. şans(%) renk               etiket
+fishingrod(  112, "simple_fishingrod",    100,  30,  { 0.6, 0.45, 0.25 },  "rod")
+fishingrod(  212, "advanced_fishingrod",  200,  50,  { 0.5, 0.5, 0.55 },   "rod")
 
 -- ---- 13 yakın dövüş silahları ------------------------------------------------------
---           id   isim          güç(hasar) dayan. renk                  etiket  (range 64, cooldown 0.5, wear 5)
-meleeweapon( 113, "stone_sword", 20,        200,   { 0.85, 0.85, 0.95 }, "swrd")
+--           id   isim            güç(hasar) dayan. renk                  etiket  { range px, cooldown sn, wear }  (varsayılan 64, 0.5, 5)
+meleeweapon( 113, "stone_sword",    20,       200,   { 0.85, 0.85, 0.95 }, "swrd")
+meleeweapon( 213, "iron_sword",     25,       200,   { 0.85, 0.6, 0.2 },   "swrd")
+meleeweapon( 313, "steel_sword",    35,       350,   { 0.7, 0.75, 0.9 },   "swrd")
+meleeweapon( 413, "titanium_sword", 50,       600,   { 0.65, 0.7, 0.95 },  "swrd", { cooldown = 0.45, wear = 4 })
+meleeweapon( 513, "wood_spear",     16,       150,   { 0.6, 0.45, 0.25 },  "sper", { range = 96, cooldown = 0.7 })
+meleeweapon( 613, "iron_spear",     24,       250,   { 0.75, 0.75, 0.8 },  "sper", { range = 96, cooldown = 0.7 })
+meleeweapon( 713, "knife",          12,       150,   { 0.8, 0.8, 0.85 },   "knif", { range = 48, cooldown = 0.3, wear = 3 })
+meleeweapon( 813, "baseball_bat",   18,       150,   { 0.7, 0.5, 0.3 },    "bat",  { cooldown = 0.6, wear = 4 })
+
+-- ---- 14 tohumlar, 15 bitkiler (ekim sistemi sonra; şimdilik eşya olarak var) ---------
+--    id   isim             gün renk                 etiket
+seed( 114, "wheat_seed",     3, { 0.85, 0.8, 0.4 },  "wsed")
+seed( 214, "carrot_seed",    2, { 0.9, 0.5, 0.2 },   "csed")
+seed( 314, "potato_seed",    3, { 0.7, 0.6, 0.35 },  "psed")
+seed( 414, "herb_seed",      2, { 0.3, 0.6, 0.3 },   "hsed")
+seed( 514, "sugarcane_seed", 2, { 0.7, 0.85, 0.5 },  "ssed")
+plant(115, "wheat",     { 0.9, 0.8, 0.3 },  "whet")
+plant(215, "carrot",    { 0.95, 0.5, 0.15 }, "crot")
+plant(315, "potato",    { 0.75, 0.6, 0.35 }, "ptat")
+plant(415, "sugarcane", { 0.6, 0.85, 0.45 }, "scan")
+
+-- ---- 19 mermi ----------------------------------------------------------------------
+ammo(119, "arrow_wood",   { 0.6, 0.45, 0.25 }, "awod")
+ammo(219, "arrow_iron",   { 0.75, 0.75, 0.8 }, "airn")
+ammo(319, "ammo_9mm",     { 0.8, 0.65, 0.25 }, "9mm")
+ammo(419, "ammo_magnum",  { 0.85, 0.6, 0.2 },  "mgnm")
+ammo(519, "ammo_12mm",    { 0.75, 0.6, 0.25 }, "12mm")
+ammo(619, "ammo_shell",   { 0.8, 0.25, 0.2 },  "shel")
+ammo(719, "ammo_762",     { 0.7, 0.55, 0.2 },  "762")
+ammo(819, "ammo_sniper",  { 0.9, 0.75, 0.3 },  "snpa")
+
+-- ---- 20 yay ve ateşli silahlar (atış sistemi sonra; şimdilik üretilebilir eşya) --------
+-- hasar = silahın kendisi, menzil hücre. Mermi hasar vermez.
+--            id   isim             hasar menzil bekleme dayan. mermi                          renk                 etiket
+rangedweapon(120, "wood_bow",        20,   8,   0.9,  150,  "arrow_wood",                   { 0.6, 0.45, 0.25 }, "wbow")
+rangedweapon(220, "reinforced_bow",  30,   10,  0.8,  250,  { "arrow_wood", "arrow_iron" }, { 0.7, 0.55, 0.3 },  "rbow")
+rangedweapon(320, "pistol",          30,   10,  0.45, 400,  "ammo_9mm",                     { 0.4, 0.4, 0.45 },  "pist")
+rangedweapon(420, "revolver",        40,   11,  0.6,  400,  "ammo_magnum",                  { 0.45, 0.4, 0.4 },  "revl")
+rangedweapon(520, "deagle",          50,   12,  0.7,  400,  "ammo_magnum",                  { 0.55, 0.55, 0.6 }, "deag")
+rangedweapon(620, "uzi",             10,   8,   0.12, 500,  "ammo_9mm",                     { 0.3, 0.3, 0.35 },  "uzi")
+rangedweapon(720, "smg",             12,   9,   0.14, 500,  "ammo_9mm",                     { 0.35, 0.35, 0.4 }, "smg")
+rangedweapon(820, "p74",             70,   6,   1.0,  450,  "ammo_shell",                   { 0.45, 0.35, 0.25 }, "p74")
+rangedweapon(920, "dkb",             90,   4,   1.0,  450,  "ammo_shell",                   { 0.4, 0.3, 0.2 },   "dkb")
+rangedweapon(1020, "m4",             16,   18,  0.1,  600,  "ammo_12mm",                    { 0.25, 0.3, 0.25 }, "m4")
+rangedweapon(1120, "akm",            22,   20,  0.13, 600,  "ammo_762",                     { 0.4, 0.3, 0.2 },   "akm")
+rangedweapon(1220, "marksmanrifle",  60,   25,  0.8,  600,  "ammo_762",                     { 0.3, 0.35, 0.3 },  "mrk")
+rangedweapon(1320, "sniper",         90,   30,  1.5,  700,  "ammo_sniper",                  { 0.2, 0.25, 0.3 },  "snpr")
+
+-- ---- 21 craft istasyonları (blok olarak yere konur, E ile açılır) ----------------------
+--       id   isim                başlık                renk                    can alet       etiket
+station(121, "crafttable",         "Craft Table",        { 0.6, 0.4, 0.2 },      40, "axe",     "ctbl")
+station(221, "furnace",            "Furnace",            { 0.45, 0.45, 0.5 },    80, "pickaxe", "furn")
+station(321, "cookingstove",       "Cooking Stove",      { 0.75, 0.3, 0.2 },     60, "pickaxe", "stov")
+station(421, "fermentationbarrel", "Fermentation Barrel", { 0.5, 0.3, 0.45 },    40, "axe",     "barl")
+station(521, "gunsmithtable",      "Gunsmith Table",     { 0.3, 0.3, 0.38 },     80, "pickaxe", "gnsm")
+station(621, "ammosmithtable",     "Ammosmith Table",    { 0.7, 0.55, 0.15 },    80, "pickaxe", "amsm")
+station(721, "attachmentbench",    "Attachment Bench",   { 0.25, 0.45, 0.55 },   80, "pickaxe", "atch")
+station(821, "electronicsbench",   "Electronics Bench",  { 0.2, 0.55, 0.35 },    80, "pickaxe", "elec")
+station(921, "tailoringtable",     "Tailoring Table",    { 0.7, 0.35, 0.6 },     40, "axe",     "tlr")
+
+-- ---- 22 zırh setleri (giyme sistemi sonra; canBonusu = maksimum can artışı) -------------
+armor(122, "cloth_armor",    10, { 0.85, 0.85, 0.9 },  "cltA")
+armor(222, "leather_armor",  25, { 0.6, 0.4, 0.25 },   "lthA")
+armor(322, "steel_armor",    45, { 0.5, 0.55, 0.65 },  "steA")
+armor(422, "titanium_armor", 60, { 0.6, 0.62, 0.8 },   "titA")
+
+-- ---- 23 yemek, 24 ilaç (yeme/kullanma sistemi sonra; can = yenince dolan can) ----------
+--    id   isim          can renk                   etiket
+food(123, "cookedmeat",   25, { 0.65, 0.3, 0.15 },   "cmet")
+food(223, "bakedpotato",  15, { 0.8, 0.65, 0.3 },    "bpot")
+food(323, "stew",         40, { 0.7, 0.4, 0.2 },     "stew")
+food(423, "bread",        20, { 0.85, 0.7, 0.4 },    "brd")
+food(523, "cookedfish",   20, { 0.75, 0.55, 0.4 },   "cfsh")
+medical(124, "bandage",   15, { 0.95, 0.95, 0.95 },  "band")
+medical(224, "medkit",    50, { 0.9, 0.2, 0.2 },     "mdkt", 8)
+
+-- ---- 25 elektronik, 26 eklenti, 27 ışık, 28 çeşitli -----------------------------------
+electronic(125, "generator",  { 0.35, 0.4, 0.35 }, "gen", 1)
+electronic(225, "solarpanel", { 0.15, 0.2, 0.45 }, "sola", 1)
+electronic(325, "radio",      { 0.4, 0.35, 0.3 },  "radi", 1)
+
+attachment(126, "lasersight",  { 0.9, 0.2, 0.2 },   "lasr", 4)
+attachment(226, "scope",       { 0.3, 0.35, 0.4 },  "scop", 4)
+attachment(326, "silencer",    { 0.25, 0.25, 0.3 }, "slnc", 4)
+attachment(426, "extendedmag", { 0.45, 0.45, 0.5 }, "xmag", 4)
+attachment(526, "grip",        { 0.2, 0.2, 0.2 },   "grip", 4)
+
+light(127, "electriclamp", { 1.0, 0.95, 0.6 },  "lamp", 8)
+light(227, "flashlight",   { 0.95, 0.9, 0.5 },  "flsh", 1)
+light(327, "lantern",      { 0.95, 0.75, 0.3 }, "lntr", 4)
+light(427, "streetlamp",   { 0.8, 0.8, 0.5 },   "stlp", 4)
+
+misc(128, "compass",    { 0.8, 0.3, 0.3 },   "comp", 1)
+misc(228, "binoculars", { 0.25, 0.25, 0.3 }, "bino", 1)
+misc(328, "lockpick",   { 0.7, 0.7, 0.75 },  "lckp", 8)
+misc(428, "backpack",   { 0.5, 0.35, 0.2 },  "bpck", 1)
+misc(528, "lock",       { 0.7, 0.6, 0.2 },   "lock", 8)
+misc(628, "door",       { 0.55, 0.38, 0.2 }, "door", 16)
+misc(728, "chest",      { 0.6, 0.4, 0.15 },  "chst", 16)
+misc(828, "campfire",   { 0.9, 0.5, 0.15 },  "camp", 16)
 
 -- ---- 16 duvarlar -------------------------------------------------------------------
 --    id   isim          renk              can  alet       düşen  etiket
 wall( 116, "stone_wall", { 0.5, 0.5, 0.5 }, 50,  "pickaxe", nil,   "wall")
+wall( 216, "wood_wall",  { 0.5, 0.33, 0.15 }, 40,  "axe",     nil,   "wwal")
+wall( 316, "iron_wall",  { 0.72, 0.72, 0.76 }, 160, "pickaxe", nil,   "iwal")
+wall( 416, "steel_wall", { 0.48, 0.52, 0.6 }, 300, "pickaxe", nil,   "swal")
+wall( 516, "glass_block", { 0.75, 0.9, 0.95 }, 20,  "pickaxe", nil,   "glas")
 
 -- ---- 17 zeminler -------------------------------------------------------------------
 --      id   isim     katman    renk                  can  alet      düşen etiket
 ground( 117, "grass", "ground", { 0.25, 0.65, 0.25 }, 50,  "shovel", nil,  "gras")
 ground( 217, "dirt",  "base",   { 0.55, 0.4, 0.25 })    -- can yok = kırılamaz
+ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand", "sand")   -- kırılınca sand düşer
 
 -- ---- 18 doğal bloklar --------------------------------------------------------------
 --       id   isim    renk                can  alet   düşen
@@ -105,5 +260,159 @@ kit("stone_axe")
 kit("stone_sword")
 kit("stone_shovel")
 kit("stone_wall", 16)
+kit("wood", 32)
+
+-- ====================================================================================
+-- TARİFLER
+--   recipe(çıkanEşya, istasyon, "malzeme sayı, malzeme sayı" [, verim, süre(sn)])
+-- ====================================================================================
+
+-- ---- envanterden (Tab) yapılanlar ----------------------------------------------------
+recipe("crafttable",   "hand",           "wood 6",   1, 3)
+recipe("stick",        "hand crafttable", "wood 1",  4, 1)
+recipe("rope",         "hand crafttable", "fiber 3", 1, 1)
+
+-- ---- Craft Table: parçalar ----------------------------------------------------------
+recipe("gunpowder",    "crafttable", "sulfur 2, coal 1",     1, 2)
+recipe("plastic",      "crafttable", "oil 1",                1, 2)
+recipe("rubber",       "crafttable", "oil 2",                1, 2)
+recipe("screws",       "crafttable", "iron 1",               4, 1.5)
+recipe("wire",         "crafttable", "copper 1",             2, 1.5)
+recipe("circuitboard", "crafttable", "copper 2, plastic 1",  1, 3)
+recipe("battery",      "crafttable", "copper 2, zinc 1",     1, 3)
+recipe("sugar",        "crafttable", "sugarcane 1",          2, 1.5)
+recipe("cloth",        "crafttable", "wool 2",               1, 2)
+recipe("powercable",   "crafttable", "wire 2, rubber 1",     4, 2)
+
+-- ---- Craft Table: aletler (stick 2 + malzeme 3) --------------------------------------
+recipe("stone_axe",        "crafttable", "stick 2, stone 3",    1, 3)
+recipe("stone_pickaxe",    "crafttable", "stick 2, stone 3",    1, 3)
+recipe("stone_shovel",     "crafttable", "stick 2, stone 3",    1, 3)
+recipe("stone_hammer",     "crafttable", "stick 2, stone 3",    1, 3)
+recipe("iron_axe",         "crafttable", "stick 2, iron 3",     1, 3)
+recipe("iron_pickaxe",     "crafttable", "stick 2, iron 3",     1, 3)
+recipe("iron_shovel",      "crafttable", "stick 2, iron 3",     1, 3)
+recipe("iron_hammer",      "crafttable", "stick 2, iron 3",     1, 3)
+recipe("steel_axe",        "crafttable", "stick 2, steel 3",    1, 4)
+recipe("steel_pickaxe",    "crafttable", "stick 2, steel 3",    1, 4)
+recipe("steel_shovel",     "crafttable", "stick 2, steel 3",    1, 4)
+recipe("steel_hammer",     "crafttable", "stick 2, steel 3",    1, 4)
+recipe("titanium_axe",     "crafttable", "stick 2, titanium 3", 1, 5)
+recipe("titanium_pickaxe", "crafttable", "stick 2, titanium 3", 1, 5)
+recipe("titanium_shovel",  "crafttable", "stick 2, titanium 3", 1, 5)
+recipe("titanium_hammer",  "crafttable", "stick 2, titanium 3", 1, 5)
+recipe("scissors",         "crafttable", "iron 2",              1, 3)
+recipe("bucket",           "crafttable", "iron 3",              1, 3)
+recipe("simple_wateringcan",   "crafttable", "iron 3",          1, 3)
+recipe("advanced_wateringcan", "crafttable", "steel 3",         1, 4)
+recipe("simple_fishingrod",    "crafttable", "wood 3, fiber 2", 1, 3)
+recipe("advanced_fishingrod",  "crafttable", "wood 3, iron 2",  1, 4)
+recipe("lockpick",         "crafttable", "iron 1, screws 1",    1, 2)
+
+-- ---- Craft Table: yakın dövüş ------------------------------------------------------
+recipe("baseball_bat",   "crafttable", "wood 4",             1, 2)
+recipe("knife",          "crafttable", "iron 2",             1, 2)
+recipe("wood_spear",     "crafttable", "wood 3, stick 2",    1, 3)
+recipe("iron_spear",     "crafttable", "wood 2, iron 3",     1, 3)
+recipe("stone_sword",    "crafttable", "stick 2, stone 3",   1, 3)
+recipe("iron_sword",     "crafttable", "stick 2, iron 3",    1, 3)
+recipe("steel_sword",    "crafttable", "stick 2, steel 3",   1, 4)
+recipe("titanium_sword", "crafttable", "stick 2, titanium 3", 1, 5)
+
+-- ---- Craft Table: blok ve yapı ------------------------------------------------------
+recipe("wood_wall",   "crafttable", "wood 2",   1, 1.5)
+recipe("stone_wall",  "crafttable", "stone 2",  1, 1.5)
+recipe("iron_wall",   "crafttable", "iron 3",   1, 2)
+recipe("steel_wall",  "crafttable", "steel 3",  1, 3)
+recipe("glass_block", "crafttable", "glass 2",  1, 2)
+recipe("door",        "crafttable", "wood 3, screws 2", 1, 2)
+recipe("chest",       "crafttable", "wood 6, screws 2", 1, 3)
+recipe("lock",        "crafttable", "iron 2, screws 2", 1, 2)
+recipe("campfire",    "crafttable", "wood 4, stone 3",  1, 2)
+
+-- ---- Craft Table: ışık, ilaç ---------------------------------------------------------
+recipe("lantern",     "crafttable", "glass 1, iron 1, oil 1",  1, 2)
+recipe("streetlamp",  "crafttable", "iron 3, glass 2, wire 1", 1, 3)
+recipe("compass",     "crafttable", "iron 1, glass 1",         1, 2)
+recipe("bandage",     "crafttable", "cloth 1, herbs 1",        1, 1.5)
+recipe("medkit",      "crafttable", "bandage 2, alcohol 1, plastic 1", 1, 3)
+
+-- ---- Craft Table: istasyonların kendisi ------------------------------------------------
+recipe("furnace",             "crafttable", "stone 10, coal 2",           1, 5)
+recipe("cookingstove",        "crafttable", "stone 6, iron 2",            1, 5)
+recipe("fermentationbarrel",  "crafttable", "wood 6, iron 2",             1, 5)
+recipe("gunsmithtable",       "crafttable", "steel 8, wood 4, screws 4",  1, 6)
+recipe("ammosmithtable",      "crafttable", "steel 4, wood 4, screws 4",  1, 6)
+recipe("attachmentbench",     "crafttable", "steel 5, aluminium 3, circuitboard 1", 1, 6)
+recipe("electronicsbench",    "crafttable", "steel 6, copper 4, circuitboard 2",    1, 6)
+recipe("tailoringtable",      "crafttable", "wood 5, cloth 4, screws 3",  1, 5)
+
+-- ---- Furnace: maden eritme (kömür tarifte) ----------------------------------------------
+recipe("iron",      "furnace", "rawiron 1, coal 1",       1, 4)
+recipe("copper",    "furnace", "rawcopper 1, coal 1",     1, 4)
+recipe("zinc",      "furnace", "rawzinc 1, coal 1",       1, 4)
+recipe("gold",      "furnace", "rawgold 1, coal 1",       1, 5)
+recipe("aluminium", "furnace", "rawaluminium 1, coal 1",  1, 5)
+recipe("titanium",  "furnace", "rawtitanium 1, coal 2",   1, 8)
+recipe("steel",     "furnace", "iron 1, coal 1",          1, 8)
+recipe("brass",     "furnace", "copper 1, zinc 1",        1, 4)
+recipe("glass",     "furnace", "sand 1",                  1, 3)
+
+-- ---- Cooking Stove: yemek -----------------------------------------------------------------
+recipe("cookedmeat",  "cookingstove", "rawmeat 1",                  1, 3)
+recipe("cookedfish",  "cookingstove", "rawfish 1",                  1, 3)
+recipe("bakedpotato", "cookingstove", "potato 1",                   1, 3)
+recipe("bread",       "cookingstove", "wheat 3",                    1, 4)
+recipe("stew",        "cookingstove", "rawmeat 1, carrot 1, water 1", 1, 5)
+
+-- ---- Fermentation Barrel ------------------------------------------------------------------
+recipe("alcohol", "fermentationbarrel", "sugar 2, water 1", 1, 6)
+
+-- ---- Gunsmith Table: silahlar ---------------------------------------------------------------
+recipe("wood_bow",       "gunsmithtable", "wood 5, fiber 4",                            1, 4)
+recipe("reinforced_bow", "gunsmithtable", "wood 4, steel 4, fiber 4",                   1, 5)
+recipe("pistol",         "gunsmithtable", "aluminium 6, steel 5, rubber 3, screws 4",   1, 6)
+recipe("revolver",       "gunsmithtable", "steel 10, aluminium 5, rubber 3, screws 4",  1, 6)
+recipe("deagle",         "gunsmithtable", "aluminium 8, steel 8, rubber 3, screws 5",   1, 7)
+recipe("uzi",            "gunsmithtable", "aluminium 8, steel 6, plastic 5, rubber 4, screws 6",  1, 7)
+recipe("smg",            "gunsmithtable", "aluminium 10, steel 6, plastic 5, rubber 4, screws 6", 1, 7)
+recipe("p74",            "gunsmithtable", "steel 12, wood 6, rubber 3, screws 5",       1, 7)
+recipe("dkb",            "gunsmithtable", "steel 8, wood 4, rubber 2, screws 4",        1, 6)
+recipe("m4",             "gunsmithtable", "aluminium 12, steel 12, plastic 6, rubber 4, screws 8", 1, 8)
+recipe("akm",            "gunsmithtable", "steel 15, aluminium 8, wood 4, rubber 3, screws 8",     1, 8)
+recipe("marksmanrifle",  "gunsmithtable", "steel 14, titanium 4, aluminium 10, wood 4, screws 8",  1, 8)
+recipe("sniper",         "gunsmithtable", "steel 18, titanium 6, aluminium 8, rubber 3, screws 10, gold 2", 1, 8)
+
+-- ---- Ammosmith Table: mermiler (bir tarif birkaç mermi verir) -----------------------------
+recipe("arrow_wood",  "ammosmithtable", "stick 2, feather 1",                         5, 2)
+recipe("arrow_iron",  "ammosmithtable", "stick 1, iron 1, feather 1",                 5, 2)
+recipe("ammo_9mm",    "ammosmithtable", "brass 1, gunpowder 1, lead 1",               5, 2)
+recipe("ammo_magnum", "ammosmithtable", "brass 1, gunpowder 2, lead 1",               3, 2)
+recipe("ammo_12mm",   "ammosmithtable", "brass 1, gunpowder 1, lead 2",               5, 2)
+recipe("ammo_shell",  "ammosmithtable", "brass 1, gunpowder 2, lead 2",               3, 2)
+recipe("ammo_762",    "ammosmithtable", "brass 1, gunpowder 2, lead 1, iron 1",       5, 3)
+recipe("ammo_sniper", "ammosmithtable", "brass 1, gunpowder 3, lead 2, steel 1",      3, 3)
+
+-- ---- Attachment Bench: silah eklentileri -----------------------------------------------------
+recipe("lasersight",  "attachmentbench", "aluminium 1, battery 1, circuitboard 1", 1, 3)
+recipe("scope",       "attachmentbench", "glass 2, aluminium 2, screws 2",         1, 3)
+recipe("silencer",    "attachmentbench", "steel 2, rubber 2",                      1, 3)
+recipe("extendedmag", "attachmentbench", "steel 3, screws 3",                      1, 3)
+recipe("grip",        "attachmentbench", "rubber 3, screws 2",                     1, 3)
+
+-- ---- Electronics Bench -------------------------------------------------------------------------
+recipe("generator",    "electronicsbench", "steel 5, copper 4, oil 3",              1, 6)
+recipe("solarpanel",   "electronicsbench", "glass 3, copper 3, circuitboard 1",     1, 5)
+recipe("radio",        "electronicsbench", "circuitboard 2, battery 1, aluminium 2", 1, 5)
+recipe("electriclamp", "electronicsbench", "aluminium 2, glass 1, wire 1, battery 1", 1, 4)
+recipe("flashlight",   "electronicsbench", "aluminium 1, battery 1, glass 1",       1, 3)
+recipe("binoculars",   "electronicsbench", "plastic 2, glass 2, aluminium 1",       1, 4)
+
+-- ---- Tailoring Table: zırh, çanta ----------------------------------------------------------------
+recipe("cloth_armor",    "tailoringtable", "cloth 4, rope 1",                1, 4)
+recipe("leather_armor",  "tailoringtable", "leather 5, rope 2",              1, 5)
+recipe("steel_armor",    "tailoringtable", "steel 6, leather 3, screws 2",   1, 6)
+recipe("titanium_armor", "tailoringtable", "titanium 5, leather 3, screws 2", 1, 7)
+recipe("backpack",       "tailoringtable", "leather 4, rope 2",              1, 4)
 
 R.finish()

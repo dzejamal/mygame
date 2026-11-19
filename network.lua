@@ -72,6 +72,23 @@ function network.sendInventory(name)
     end
 end
 
+-- client çağırır: output'u station'da ("hand" ya da istasyon ismi) yapmaya başla / yapılanı iptal et
+function network.sendCraft(output, station)
+    peer:send("craft," .. output .. ":" .. station)
+end
+
+function network.sendCancel()
+    peer:send("cancel,1")
+end
+
+-- host çağırır: o oyuncuya craft işini bildir ("çıkanEşya:süre" ya da "none")
+function network.sendJob(name)
+    local target = peerByName[name]
+    if target then
+        target:send("job," .. game.jobText(name))
+    end
+end
+
 -- host çağırır: bir oyuncunun can durumunu herkese yay
 function network.sendVitals(name)
     local text = game.vitalsText(name)
@@ -206,6 +223,15 @@ function network.update()
                     game.readInventoryText(rest)
                 end
 
+                if kind == "job" then
+                    local output, total = string.match(rest, "^([%w_]+):([%d%.]+)$")
+                    if output then
+                        game.setJob(output, tonumber(total))
+                    else
+                        game.setJob(nil)
+                    end
+                end
+
                 if kind == "vital" then
                     local name, hp, dead = string.match(rest, "^([%w_]+):(%d+):([01])$")
                     if name then
@@ -246,6 +272,7 @@ function network.update()
                             print("known player: " .. rest)
                         end
                         network.sendInventory(rest)
+                        network.sendJob(rest)
                         for other in pairs(game.vitals) do
                             event.peer:send("vital," .. other .. ":" .. game.vitalsText(other))
                         end
@@ -292,6 +319,21 @@ function network.update()
                     local a, b = string.match(rest, "^(%d+):(%d+)$")
                     if name and a and b then
                         game.moveSlot(name, tonumber(a), tonumber(b))
+                    end
+                end
+
+                if kind == "craft" then
+                    local name = nameByConn[event.peer:index()]
+                    local output, station = string.match(rest, "^([%w_]+):([%w_]+)$")
+                    if name and output and station then
+                        game.startCraft(name, output, station)
+                    end
+                end
+
+                if kind == "cancel" then
+                    local name = nameByConn[event.peer:index()]
+                    if name then
+                        game.cancelCraft(name)
                     end
                 end
 

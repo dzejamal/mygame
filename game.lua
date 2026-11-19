@@ -5,6 +5,7 @@ local key = utils.key
 local world = require "world"
 local items = require "items"
 local blocks = require "blocks"
+local registry = require "registry"
 
 game.speed = 200
 game.players = {}
@@ -65,6 +66,9 @@ game.onInventory = nil
 game.drops = {}
 local nextDropId = 1
 local PICKUP_RADIUS = 24
+
+-- bir oyuncunun craft işi başladı / bitti / iptal oldu: function(name). main.lua ağa bağlar.
+game.onJob = nil
 
 -- bir yerdeki eşya oluştu ya da değişti / toplandı: main.lua ağa bağlar
 game.onDropChange = nil   -- function(drop)
@@ -251,6 +255,7 @@ end
 function game.update(dt)
     game.keys[game.me] = { w = key("w"), s = key("s"), a = key("a"), d = key("d")}
     game.updateVitals(dt)
+    game.updateCrafting(dt)
     for name, p in pairs(game.players) do
         local k = game.keys[name]
         if k and not game.isDead(name) then
@@ -542,6 +547,248 @@ function game.drawDrops()
     love.graphics.setColor(1, 1, 1)
 end
 
+-- ---------------------------------------------------------------- CRAFT
+-- Tarifler content.lua'da (recipe satırları). Oyuncu aynı anda tek iş yapar.
+-- Malzemeler craft BAŞLARKEN harcanır; iş bitince eşya envantere gelir. İptal / uzaklaşma /
+-- ölüm / çıkış olursa malzemeler geri verilir. Çıkacak eşya sığmıyorsa craft hiç başlamaz.
+-- İş oyuncunun kaydında (p.job) durur: host kapanıp açılsa da kaybolmaz.
+
+game.craftReach = 112      -- istasyona en fazla bu kadar yakın olmalı (piksel, merkezler arası, ~3.5 hücre)
+
+-- p oyuncusunun menzilindeki en yakın craft istasyonu: blokİsmi, r, c  (yoksa nil).
+-- stationName verilirse sadece o istasyona bakar. Client da kullanır (dünya her yerde aynı).
+function game.nearestStation(p, stationName)
+    if p == nil then
+        return nil
+    end
+    local cx, cy = p.x + 16, p.y + 16
+    local pr = math.floor(cy / world.size) + 1
+    local pc = math.floor(cx / world.size) + 1
+    local span = math.ceil(game.craftReach / world.size) + 1
+    local best, bestR, bestC = nil, nil, nil
+    local bestD = game.craftReach * game.craftReach
+    for r = pr - span, pr + span do
+        for c = pc - span, pc + span do
+            if world.inBounds(r, c) then
+                local id = world.layers.elevation[r][c]
+                local block = id ~= 0 and blocks.list[id] or nil
+                if block and block.station and (stationName == nil or block.station == stationName) then
+                    local dx = (c - 0.5) * world.size - cx
+                    local dy = (r - 0.5) * world.size - cy
+                    local d = dx * dx + dy * dy
+                    if d <= bestD then
+                        best, bestR, bestC, bestD = block.station, r, c, d
+                    end
+                end
+            end
+        end
+    end
+    return best, bestR, bestC
+end
+
+-- slots içinde (gerçek ya da ekrandaki envanter) bu eşyadan kaç tane var
+function game.countItem(slots, item)
+    local n = 0
+    for i = 1, game.slotCount do
+        local s = slots[i]
+        if s and s.item == item then
+            n = n + s.count
+        end
+    end
+    return n
+end
+
+-- Bu tarif şimdi yapılabilir mi? Hem malzeme var mı hem çıkan eşya sığıyor mu (malzemeler
+-- harcanınca boşalan yerler hesaba katılır). Yapılamazsa false, "malzeme" ya da "yer yok".
+function game.canCraft(slots, r)
+    for _, input in ipairs(r.inputs) do
+        if game.countItem(slots, input.item) < input.count then
+            return false, "malzeme"
+        end
+    end
+    local sim = {}
+    for i = 1, game.slotCount do
+        local s = slots[i]
+        sim[i] = { item = s and s.item, count = s and s.count or 0 }
+    end
+    for _, input in ipairs(r.inputs) do
+        local need = input.count
+        for i = game.slotCount, 1, -1 do
+            if need > 0 and sim[i].item == input.item then
+                local take = math.min(need, sim[i].count)
+                sim[i].count = sim[i].count - take
+                need = need - take
+                if sim[i].count <= 0 then
+                    sim[i].item = nil
+                end
+            end
+        end
+    end
+    local stack = items.list[r.output].stack
+    local room = 0
+    for i = 1, game.slotCount do
+        if sim[i].item == nil then
+            room = room + stack
+        elseif sim[i].item == r.output then
+            room = room + math.max(0, stack - sim[i].count)
+        end
+    end
+    if room < r.yield then
+        return false, "yer yok"
+    end
+    return true
+end
+
+-- malzemeyi envanterden al (önce envanter slotları, en son hotbar)
+local function removeItems(slots, item, count)
+    local need = count
+    for i = game.slotCount, 1, -1 do
+        local s = slots[i]
+        if need > 0 and s.item == item then
+            local take = math.min(need, s.count)
+            s.count = s.count - take
+            need = need - take
+            if s.count <= 0 then
+                slots[i] = {}
+            end
+        end
+    end
+end
+
+-- envantere ver; sığmayan kısım oyuncunun ayağının dibine düşer (hiçbir şey kaybolmaz)
+local function giveOrDrop(name, itemName, count)
+    local p = game.players[name]
+    local left = game.addToInventory(name, itemName, count)
+    local stack = items.list[itemName].stack
+    while left > 0 do
+        local n = math.min(left, stack)
+        game.spawnDrop(itemName, n, p.x + 16, p.y + 16)
+        left = left - n
+    end
+end
+
+local function jobChanged(name)
+    if game.onInventory then
+        game.onInventory(name)
+    end
+    if game.onJob then
+        game.onJob(name)
+    end
+end
+
+local function finishCraft(name)
+    local p = game.players[name]
+    local r = registry.recipes[p.job.output]
+    p.job = nil
+    giveOrDrop(name, r.output, r.yield)
+    jobChanged(name)
+end
+
+-- host: name oyuncusu output'u stationName'de ("hand" ya da istasyon ismi) yapmaya başlasın. Başladıysa true.
+function game.startCraft(name, output, stationName)
+    local p = game.players[name]
+    local r = registry.recipes[output]
+    if p == nil or r == nil or p.job ~= nil or not game.online[name] or game.isDead(name) then
+        return false
+    end
+    local allowed = false
+    for _, st in ipairs(r.stations) do
+        allowed = allowed or st == stationName
+    end
+    if not allowed then
+        return false
+    end
+    if stationName ~= "hand" and game.nearestStation(p, stationName) == nil then
+        return false
+    end
+    if not game.canCraft(p.slots, r) then
+        return false
+    end
+    for _, input in ipairs(r.inputs) do
+        removeItems(p.slots, input.item, input.count)
+    end
+    p.job = { output = output, station = stationName, left = r.time, total = r.time }
+    if r.time <= 0 then
+        finishCraft(name)
+    else
+        jobChanged(name)
+    end
+    return true
+end
+
+-- host: işi iptal et, malzemeleri geri ver
+function game.cancelCraft(name)
+    local p = game.players[name]
+    if p == nil or p.job == nil then
+        return false
+    end
+    local r = registry.recipes[p.job.output]
+    p.job = nil
+    if r then
+        for _, input in ipairs(r.inputs) do
+            giveOrDrop(name, input.item, input.count)
+        end
+    end
+    jobChanged(name)
+    return true
+end
+
+-- host: her karede çağrılır
+function game.updateCrafting(dt)
+    for name, p in pairs(game.players) do
+        local job = p.job
+        if job then
+            local ok = registry.recipes[job.output] ~= nil and game.online[name] and not game.isDead(name)
+            if ok and job.station ~= "hand" and game.nearestStation(p, job.station) == nil then
+                ok = false     -- istasyondan uzaklaştı ya da istasyon kırıldı
+            end
+            if not ok then
+                game.cancelCraft(name)
+            else
+                job.left = job.left - dt
+                if job.left <= 0 then
+                    finishCraft(name)
+                end
+            end
+        end
+    end
+end
+
+-- ağ metni: "çıkanEşya:süre" ya da iş yoksa "none"
+function game.jobText(name)
+    local p = game.players[name]
+    if p == nil or p.job == nil then
+        return "none"
+    end
+    return p.job.output .. ":" .. p.job.total
+end
+
+-- client: hostun bildirdiği işi ekrana yaz (nil = iş yok)
+function game.setJob(output, total)
+    if output == nil then
+        game.hud.job = nil
+    else
+        game.hud.job = { output = output, total = total, started = love.timer.getTime() }
+    end
+end
+
+-- ekranda gösterilecek: çıkanEşya, ilerleme (0-1). İş yoksa nil.
+function game.jobProgress()
+    local j = game.hud.job
+    if j == nil then
+        return nil
+    end
+    local fraction = 1
+    if j.total > 0 then
+        if j.started then
+            fraction = (love.timer.getTime() - j.started) / j.total
+        else
+            fraction = 1 - j.left / j.total
+        end
+    end
+    return j.output, math.max(0, math.min(1, fraction))
+end
+
 function game.draw()
     for name, p in pairs(game.players) do
         if game.online[name] and not game.isDead(name) then
@@ -710,6 +957,7 @@ function game.refreshHud()
     if me then
         game.hud.selected = me.selected
         game.hud.slots = me.slots
+        game.hud.job = me.job
     end
 end
 

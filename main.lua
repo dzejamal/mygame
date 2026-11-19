@@ -54,6 +54,7 @@ function love.load(args)
     game.onDropChange = network.sendDrop
     game.onDropRemove = network.sendPick
     game.onVitals = network.sendVitals
+    game.onJob = network.sendJob
 end
 
 function love.update(dt)
@@ -73,6 +74,11 @@ function love.update(dt)
     end
     network.update()
 
+    -- istasyon menüsü açıkken istasyondan uzaklaşılırsa (ya da istasyon kırılırsa) menü kapanır
+    if ui.station and game.nearestStation(game.players[game.me], ui.station) == nil then
+        ui.closeAll()
+    end
+
     -- kamera kendi oyuncumu yumuşak takip eder
     local me = game.players[game.me]
     if me then
@@ -91,18 +97,37 @@ end
 
 function love.mousepressed(mx, my, button)
     if ui.overUi(mx, my) then
-        local slot = ui.slotAt(mx, my)
         if button == 2 then
             ui.cancel()
-        elseif slot then
-            local action, a, b = ui.click(slot)
-            if action == "select" then
+            return
+        end
+        -- craft paneli: soldaki liste, malzemeler, CRAFT / CANCEL düğmeleri
+        local action, output, station = ui.craftClick(mx, my)
+        if action == "craft" then
+            if network.isClient() then
+                network.sendCraft(output, station)
+            else
+                game.startCraft(game.me, output, station)
+            end
+            return
+        elseif action == "cancel" then
+            if network.isClient() then
+                network.sendCancel()
+            else
+                game.cancelCraft(game.me)
+            end
+            return
+        end
+        local slot = ui.slotAt(mx, my)
+        if slot then
+            local act, a, b = ui.click(slot)
+            if act == "select" then
                 if network.isClient() then
                     network.sendSelect(a)
                 else
                     game.select(game.me, a)
                 end
-            elseif action == "move" then
+            elseif act == "move" then
                 if network.isClient() then
                     network.sendMove(a, b)
                 else
@@ -124,9 +149,31 @@ function love.mousepressed(mx, my, button)
     end
 end
 
+-- fare tekerleği: craft listesini kaydır
+function love.wheelmoved(x, y)
+    local mx, my = love.mouse.getPosition()
+    ui.wheel(y, mx, my)
+end
+
 function love.keypressed(key)
-    if key == "e" then
+    -- TAB: envanter (+ elle craft listesi). E: yakındaki istasyonu aç / kapat. ESC: menüleri kapat.
+    if key == "tab" then
         ui.toggle()
+        return
+    end
+    if key == "escape" then
+        ui.closeAll()
+        return
+    end
+    if key == "e" then
+        if ui.station then
+            ui.closeAll()
+        else
+            local name = game.nearestStation(game.players[game.me])
+            if name then
+                ui.openStation(name)
+            end
+        end
         return
     end
     if key == "k" and game.debug then

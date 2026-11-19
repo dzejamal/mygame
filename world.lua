@@ -204,6 +204,12 @@ function world.draw(left, top, width, height)
                     end
                     love.graphics.setColor(color[1] * shade, color[2] * shade, color[3] * shade)
                     love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
+                    -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
+                    local block = blocks.list[id]
+                    if block.station then
+                        love.graphics.setColor(1, 1, 1)
+                        love.graphics.print(block.label, (c - 1) * world.size + 2, (r - 1) * world.size + 9)
+                    end
                 end
             end
         end
