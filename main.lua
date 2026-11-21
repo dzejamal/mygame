@@ -15,6 +15,11 @@ local saveEvery = 30   -- saniyə
 local function saveGame()
     data.players = game.players
     data.drops = game.exportDrops()
+    data.crops = game.exportCrops()
+    data.chests = game.exportChests()
+    data.time = { clock = game.clock, nights = game.nights }
+    data.regrow = game.exportRegrow()
+    data.furnaces = game.exportFurnaces()
     world.export(data)
     save.write(mapName, data)
 end
@@ -42,7 +47,22 @@ function love.load(args)
     if data then
         world.generate()                 -- yeni/genişleyen alanları doldur, save üstüne yazar
         world.import(data)
+        if not data.veins then           -- maden damarları bu haritaya bir kez eklenir
+            world.placeVeins()
+            data.veins = true
+        end
+        if not data.lakes then           -- göller de bir kez
+            world.placeLakes(8)
+            data.lakes = true
+        end
         game.importDrops(data.drops)
+        if data.time and type(data.time.clock) == "number" and type(data.time.nights) == "number" then
+            game.setTime(data.time.clock, data.time.nights)
+        end
+        game.importChests(data.chests)
+        game.importRegrow(data.regrow)
+        game.importCrops(data.crops)
+        game.importFurnaces(data.furnaces)
         game.ensurePlayer(nickname)      -- (dünya hazırken: doğma noktası haritanın ortası)
         game.online[nickname] = true
     end
@@ -55,6 +75,67 @@ function love.load(args)
     game.onDropRemove = network.sendPick
     game.onVitals = network.sendVitals
     game.onJob = network.sendJob
+    game.onTime = network.sendTime
+    game.onZombies = network.sendZombies
+    game.onShot = network.sendShot
+    game.onCrop = network.sendCrop
+    game.onNeeds = network.sendNeeds
+    game.onChest = network.sendChest
+    game.onFurnace = network.sendFurnace
+end
+
+-- hostun furnace içini bana göndermesi için: furnace menüsü açıldı / kapandı diye haber ver
+local watching = nil
+local function syncFurnaceWatch()
+    local key = nil
+    if ui.station == "furnace" and ui.cell then
+        key = ui.cell[1] .. "," .. ui.cell[2]
+    end
+    if key == watching then
+        return
+    end
+    if watching then
+        if network.isClient() then
+            network.sendFurnaceClose()
+        else
+            game.unwatchFurnace(game.me)
+        end
+    end
+    if key then
+        if network.isClient() then
+            network.sendFurnaceOpen(ui.cell[1], ui.cell[2])
+        else
+            game.watchFurnace(game.me, ui.cell[1], ui.cell[2])
+        end
+    end
+    watching = key
+end
+
+-- sandık menüsü için aynı şey: açılınca hosta "izliyorum" de, içerik bana gelsin
+local watchingChest = nil
+local function syncChestWatch()
+    local key = nil
+    if ui.station == "chest" and ui.cell then
+        key = ui.cell[1] .. "," .. ui.cell[2]
+    end
+    if key == watchingChest then
+        return
+    end
+    if watchingChest then
+        if network.isClient() then
+            network.sendChestClose()
+        else
+            game.unwatchChest(game.me)
+        end
+    end
+    if key then
+        if network.isClient() then
+            network.sendChestOpen(ui.cell[1], ui.cell[2])
+        else
+            game.watchChest(game.me, ui.cell[1], ui.cell[2])
+        end
+    end
+    watchingChest = key
 end
 
 function love.update(dt)
@@ -72,12 +153,21 @@ function love.update(dt)
         game.setMining(game.me, r, c)
         game.update(dt)
     end
+    if network.isClient() then
+        game.clientUpdate(dt)
+        game.updateShots(dt)
+    end
     network.update()
 
     -- istasyon menüsü açıkken istasyondan uzaklaşılırsa (ya da istasyon kırılırsa) menü kapanır
-    if ui.station and game.nearestStation(game.players[game.me], ui.station) == nil then
-        ui.closeAll()
+    if ui.station and ui.cell then
+        local near = game.nearCell(game.players[game.me], ui.cell[1], ui.cell[2])
+        if not near or game.stationAtCell(ui.cell[1], ui.cell[2]) ~= ui.station then
+            ui.closeAll()
+        end
     end
+    syncFurnaceWatch()
+    syncChestWatch()
 
     -- kamera kendi oyuncumu yumuşak takip eder
     local me = game.players[game.me]
@@ -97,6 +187,43 @@ end
 
 function love.mousepressed(mx, my, button)
     if ui.overUi(mx, my) then
+        if ui.furnaceMode() then
+            -- furnace menüsü: envanter slotuna tıkla = içeri koy (sağ tık: 1 tane), furnace slotuna tıkla = hepsini al
+            local act, a, b = ui.furnaceClick(mx, my, button)
+            local r, c = ui.cell[1], ui.cell[2]
+            if act == "put" then
+                if network.isClient() then
+                    network.sendFurnacePut(r, c, a, b)
+                else
+                    game.furnacePut(game.me, r, c, a, b)
+                end
+            elseif act == "take" then
+                if network.isClient() then
+                    network.sendFurnaceTake(r, c, a)
+                else
+                    game.furnaceTake(game.me, r, c, a)
+                end
+            end
+            return
+        end
+        if ui.chestMode() then
+            local act, a, b = ui.chestClick(mx, my, button)
+            local r, c = ui.cell[1], ui.cell[2]
+            if act == "put" then
+                if network.isClient() then
+                    network.sendChestPut(r, c, a, b)
+                else
+                    game.chestPut(game.me, r, c, a, b)
+                end
+            elseif act == "take" then
+                if network.isClient() then
+                    network.sendChestTake(r, c, a, b)
+                else
+                    game.chestTake(game.me, r, c, a, b)
+                end
+            end
+            return
+        end
         if button == 2 then
             ui.cancel()
             return
@@ -145,7 +272,7 @@ function love.mousepressed(mx, my, button)
     if network.isClient() then
         network.sendClick(r, c, button)
     elseif button == 2 then
-        game.place(game.me, r, c)     -- seçili slottaki eşyayı koy
+        game.interact(game.me, r, c)  -- kapı / kürek / tohum / yemek / zırh / blok koy
     end
 end
 
@@ -169,9 +296,9 @@ function love.keypressed(key)
         if ui.station then
             ui.closeAll()
         else
-            local name = game.nearestStation(game.players[game.me])
+            local name, r, c = game.nearestStation(game.players[game.me])
             if name then
-                ui.openStation(name)
+                ui.openStation(name, r, c)
             end
         end
         return
@@ -197,9 +324,12 @@ end
 function love.draw()
     camera.start()
     local ox, oy = camera.origin()
-    world.draw(ox, oy, love.graphics.getWidth(), love.graphics.getHeight())
+    local sw, sh = love.graphics.getWidth(), love.graphics.getHeight()
+    world.draw(ox, oy, sw, sh)
     game.drawDrops()
+    game.drawLife(ox, oy, sw, sh)
     game.draw()
+    game.drawNight(ox, oy, sw, sh)
     camera.stop()
     ui.draw()
 end

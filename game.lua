@@ -92,7 +92,7 @@ end
 -- değişiklik varsa kaydet + haber ver (host)
 local function syncVitals(name)
     local v = game.vitals[name]
-    local text = shownHp(v) .. ":" .. (v.dead and 1 or 0)
+    local text = shownHp(v) .. ":" .. (v.dead and 1 or 0) .. ":" .. game.maxHpOf(name)
     if v.sent == text then
         return
     end
@@ -105,6 +105,8 @@ local function syncVitals(name)
         game.onVitals(name)
     end
 end
+
+game.syncVitalsFor = syncVitals
 
 -- doğma noktası (üstü doluysa en yakın boş yer)
 function game.findSpawn()
@@ -131,10 +133,11 @@ local function respawn(name)
     local v = game.vitals[name]
     local p = game.players[name]
     v.dead = false
-    v.hp = game.maxHealth
+    v.hp = game.maxHpOf(name)
     v.sinceHit = 0
     if p then
-        p.x, p.y = game.findSpawn()
+        p.x, p.y = game.respawnPoint(name)
+        p.food, p.water = 60, 60
     end
     syncVitals(name)
 end
@@ -164,7 +167,7 @@ function game.healPlayer(name, amount)
     if v == nil or v.dead or amount <= 0 then
         return
     end
-    v.hp = math.min(game.maxHealth, v.hp + amount)
+    v.hp = math.min(game.maxHpOf(name), v.hp + amount)
     syncVitals(name)
 end
 
@@ -178,8 +181,8 @@ function game.updateVitals(dt)
             end
         elseif game.online[name] then
             v.sinceHit = v.sinceHit + dt
-            if v.sinceHit >= game.regenDelay and v.hp < game.maxHealth then
-                v.hp = math.min(game.maxHealth, v.hp + game.regenRate * dt)
+            if v.sinceHit >= game.regenDelay and v.hp < game.maxHpOf(name) and game.regenAllowed(name) then
+                v.hp = math.min(game.maxHpOf(name), v.hp + game.regenRate * dt)
                 syncVitals(name)
             end
         end
@@ -187,8 +190,8 @@ function game.updateVitals(dt)
 end
 
 -- client: hosttan gelen can bilgisi
-function game.setVitals(name, hp, dead)
-    game.vitals[name] = { hp = hp, dead = dead }
+function game.setVitals(name, hp, dead, max)
+    game.vitals[name] = { hp = hp, dead = dead, max = max or game.maxHealth }
 end
 
 -- ağ metni: "hp:dead"
@@ -197,7 +200,7 @@ function game.vitalsText(name)
     if v == nil then
         return nil
     end
-    return shownHp(v) .. ":" .. (v.dead and 1 or 0)
+    return shownHp(v) .. ":" .. (v.dead and 1 or 0) .. ":" .. game.maxHpOf(name)
 end
 
 -- name oyuncusunun menzilindeki (merkezler arası piksel) en yakın canlı, online başka oyuncu
@@ -256,9 +259,12 @@ function game.update(dt)
     game.keys[game.me] = { w = key("w"), s = key("s"), a = key("a"), d = key("d")}
     game.updateVitals(dt)
     game.updateCrafting(dt)
+    game.updateFurnaces(dt)
+    game.survivalUpdate(dt)
+    game.updateShots(dt)
     for name, p in pairs(game.players) do
         local k = game.keys[name]
-        if k and not game.isDead(name) then
+        if k and not game.isDead(name) and not game.sleeping[name] then
             local dx = (k.d - k.a) * game.speed * dt
             local dy = (k.s - k.w) * game.speed * dt
 
@@ -275,7 +281,7 @@ function game.update(dt)
         game.cooldowns[name] = left > dt and left - dt or nil
     end
     for name, m in pairs(game.mining) do
-        if not game.attack(name) and not m.done then
+        if not game.attack(name) and not game.shoot(name, m.r, m.c) and not game.harvest(name, m) and not m.done then
             game.mine(name, m.r, m.c, dt)
         end
     end
@@ -303,6 +309,7 @@ local function inReach(p, r, c)
     local pc = math.floor((p.x + 16) / world.size) + 1
     return math.abs(r - pr) <= 2 and math.abs(c - pc) <= 2
 end
+game.inReach = inReach
 
 -- Bir kare boyunca (dt saniye) name oyuncusunun (r, c) hücresine vurması.
 -- Hasar = alet gücü * dt. Verilen hasar kadar alet yıpranır.
@@ -328,6 +335,10 @@ function game.mine(name, r, c, dt)
         itemName = slot.item
     end
 
+    -- kademeli blok (maden damarı): alet türü/kademesi yetmezse hasar yok
+    if not items.canBreak(itemName, block) then
+        return
+    end
     local amount = items.damagePerSecond(itemName, block) * dt
     -- bloğun kalan canından ve aletin kalan dayanıklılığından fazla hasar verme
     local left = block.health - world.getDamage(layer, r, c)
@@ -345,9 +356,22 @@ function game.mine(name, r, c, dt)
         if game.onChange then
             game.onChange(layer, r, c, 0)
         end
+        if block.station == "furnace" and layer == "elevation" then
+            game.spillFurnace(r, c)
+        end
+        if block.chest and layer == "elevation" then
+            game.spillChest(r, c)
+        end
+        if block.regrow and layer == "elevation" then
+            game.scheduleRegrow(r, c, id, block.regrow)
+        end
         if block.drop then
             local jitter = 12
-            game.spawnDrop(block.drop, 1,
+            local count = 1
+            if block.dropMin then
+                count = math.random(block.dropMin, block.dropMax)
+            end
+            game.spawnDrop(block.drop, count,
                 (c - 0.5) * world.size + (math.random() - 0.5) * jitter,
                 (r - 0.5) * world.size + (math.random() - 0.5) * jitter)
         end
@@ -666,6 +690,7 @@ local function giveOrDrop(name, itemName, count)
         left = left - n
     end
 end
+game.giveOrDrop = giveOrDrop
 
 local function jobChanged(name)
     if game.onInventory then
@@ -695,7 +720,7 @@ function game.startCraft(name, output, stationName)
     for _, st in ipairs(r.stations) do
         allowed = allowed or st == stationName
     end
-    if not allowed then
+    if not allowed or stationName == "furnace" then      -- furnace'ta eritme kendi slotlarında olur (aşağıda)
         return false
     end
     if stationName ~= "hand" and game.nearestStation(p, stationName) == nil then
@@ -789,6 +814,285 @@ function game.jobProgress()
     return j.output, math.max(0, math.min(1, fraction))
 end
 
+-- ---------------------------------------------------------------- FURNACE
+-- Furnace bir blok envanteridir: giriş (input), yakıt (fuel = coal) ve çıkış (output) slotları vardır.
+-- Oyuncu uzaklaşsa da host'ta pişmeye devam eder; kim açarsa içini görür ve her slottan alabilir.
+-- Ne piştiği registry.smelting'den gelir (content.lua'daki "furnace" tarifleri).
+-- Slotlar 64'lük yığın tutar. Blok kırılırsa içindekiler yere düşer. Save'e yazılır.
+
+game.furnaces = {}        -- ["r,c"] = { input = {item=, count=}, fuel = {...}, output = {...}, progress = sn }
+game.watchers = {}        -- [oyuncu] = { r =, c = }   furnace menüsü açık olanlar (durumu onlara gönderilir)
+game.dirtyFurnaces = {}   -- ["r,c"] = true: bu karede değişti, izleyicilere hemen gönder
+game.onFurnace = nil      -- function(name, r, c): izleyiciye furnace durumunu gönder (main.lua ağa bağlar)
+local watchTimer = 0
+
+local function fkey(r, c)
+    return r .. "," .. c
+end
+
+local function newFurnace()
+    return { input = { count = 0 }, fuel = { count = 0 }, output = { count = 0 }, progress = 0 }
+end
+
+local PARTS = { "input", "fuel", "output" }
+
+-- (r, c) hücresindeki istasyonun blok ismi (yoksa nil). Client da kullanır.
+function game.stationAtCell(r, c)
+    if not world.inBounds(r, c) then
+        return nil
+    end
+    local id = world.layers.elevation[r][c]
+    local block = id ~= 0 and blocks.list[id] or nil
+    return block and block.station or nil
+end
+
+-- p, (r, c) hücresine craft menzilinde mi?
+function game.nearCell(p, r, c)
+    if p == nil then
+        return false
+    end
+    local dx = (c - 0.5) * world.size - (p.x + 16)
+    local dy = (r - 0.5) * world.size - (p.y + 16)
+    return dx * dx + dy * dy <= game.craftReach * game.craftReach
+end
+
+-- ekranda gösterilecek durum: { r, c, input = {item, count}, fuel, output, progress (0-1) }
+function game.furnaceSnapshot(r, c)
+    local f = game.furnaces[fkey(r, c)] or newFurnace()
+    local rule = f.input.item and registry.smelting[f.input.item]
+    local fraction = 0
+    if rule and rule.time > 0 then
+        fraction = math.min(1, f.progress / rule.time)
+    end
+    return {
+        r = r, c = c, progress = fraction,
+        input = { item = f.input.item, count = f.input.count or 0 },
+        fuel = { item = f.fuel.item, count = f.fuel.count or 0 },
+        output = { item = f.output.item, count = f.output.count or 0 },
+    }
+end
+
+-- oyuncu bu furnace'a erişebilir mi? (çevrimiçi, yaşıyor, furnace gerçekten orada, menzilde)
+local function canUseFurnace(name, r, c)
+    local p = game.players[name]
+    return p ~= nil and game.online[name] and not game.isDead(name)
+        and game.stationAtCell(r, c) == "furnace" and game.nearCell(p, r, c)
+end
+
+-- host: slotIndex'teki eşyayı furnace'a koy. Kömür yakıt slotuna, eritilebilen eşya giriş slotuna gider.
+-- amount == 1: sadece 1 tane, yoksa mümkün olduğu kadar (yığının tamamı). Dolu/uyumsuzsa false.
+function game.furnacePut(name, r, c, slotIndex, amount)
+    if not canUseFurnace(name, r, c) or type(slotIndex) ~= "number" or slotIndex < 1 or slotIndex > game.slotCount then
+        return false
+    end
+    local p = game.players[name]
+    local s = p.slots[slotIndex]
+    if s == nil or s.item == nil then
+        return false
+    end
+    local part
+    if s.item == "coal" then
+        part = "fuel"
+    elseif registry.smelting[s.item] then
+        part = "input"
+    else
+        return false
+    end
+    local f = game.furnaces[fkey(r, c)] or newFurnace()
+    local target = f[part]
+    if target.item ~= nil and target.item ~= s.item then
+        return false          -- önce içindekini alman gerek
+    end
+    local room = items.list[s.item].stack - (target.count or 0)
+    local n = math.min(s.count, room)
+    if amount == 1 then
+        n = math.min(n, 1)
+    end
+    if n <= 0 then
+        return false
+    end
+    if (target.count or 0) == 0 and part == "input" then
+        f.progress = 0
+    end
+    target.item = s.item
+    target.count = (target.count or 0) + n
+    s.count = s.count - n
+    if s.count <= 0 then
+        p.slots[slotIndex] = {}
+    end
+    game.furnaces[fkey(r, c)] = f
+    game.dirtyFurnaces[fkey(r, c)] = true
+    if game.onInventory then
+        game.onInventory(name)
+    end
+    return true
+end
+
+-- host: furnace'ın bir slotundaki her şeyi envantere al (sığmayan kalır). part: "input" | "fuel" | "output"
+function game.furnaceTake(name, r, c, part)
+    if not canUseFurnace(name, r, c) then
+        return false
+    end
+    local f = game.furnaces[fkey(r, c)]
+    local valid = part == "input" or part == "fuel" or part == "output"
+    if f == nil or not valid then
+        return false
+    end
+    local slot = f[part]
+    if slot.item == nil or (slot.count or 0) <= 0 then
+        return false
+    end
+    local left = game.addToInventory(name, slot.item, slot.count)
+    if left >= slot.count then
+        return false          -- hiç yer yok
+    end
+    slot.count = left
+    if left == 0 then
+        slot.item = nil
+        if part == "input" then
+            f.progress = 0
+        end
+    end
+    game.dirtyFurnaces[fkey(r, c)] = true
+    return true
+end
+
+-- host: furnace menüsünü açan oyuncuyu izleyici yap (durum ona gönderilir)
+function game.watchFurnace(name, r, c)
+    if not canUseFurnace(name, r, c) then
+        return false
+    end
+    game.watchers[name] = { r = r, c = c }
+    game.dirtyFurnaces[fkey(r, c)] = true
+    return true
+end
+
+function game.unwatchFurnace(name)
+    game.watchers[name] = nil
+end
+
+-- host: blok kırılınca furnace'ın içindekiler yere düşer
+function game.spillFurnace(r, c)
+    local f = game.furnaces[fkey(r, c)]
+    if f == nil then
+        return
+    end
+    local x, y = (c - 0.5) * world.size, (r - 0.5) * world.size
+    for _, part in ipairs(PARTS) do
+        local slot = f[part]
+        local left = slot.count or 0
+        while slot.item and left > 0 do
+            local n = math.min(left, items.list[slot.item].stack)
+            game.spawnDrop(slot.item, n, x + (math.random() - 0.5) * 12, y + (math.random() - 0.5) * 12)
+            left = left - n
+        end
+    end
+    game.furnaces[fkey(r, c)] = nil
+end
+
+-- host: her karede çağrılır. Pişirir, izleyicilere durumu gönderir.
+function game.updateFurnaces(dt)
+    for key, f in pairs(game.furnaces) do
+        local rule = f.input.item and registry.smelting[f.input.item]
+        if rule and (f.input.count or 0) > 0 then
+            local fuelOk = f.fuel.item == "coal" and (f.fuel.count or 0) >= rule.coal
+            local outOk = f.output.item == nil
+                or (f.output.item == rule.output and (f.output.count or 0) + rule.yield <= items.list[rule.output].stack)
+            if fuelOk and outOk then
+                f.progress = f.progress + dt
+                if f.progress >= rule.time then
+                    f.progress = f.progress - rule.time
+                    f.input.count = f.input.count - 1
+                    if f.input.count <= 0 then
+                        f.input.item, f.input.count, f.progress = nil, 0, 0
+                    end
+                    f.fuel.count = f.fuel.count - rule.coal
+                    if f.fuel.count <= 0 then
+                        f.fuel.item, f.fuel.count = nil, 0
+                    end
+                    f.output.item = rule.output
+                    f.output.count = (f.output.count or 0) + rule.yield
+                    game.dirtyFurnaces[key] = true
+                end
+            end
+        else
+            f.progress = 0
+        end
+    end
+
+    watchTimer = watchTimer + dt
+    local tick = watchTimer >= 0.25
+    if tick then
+        watchTimer = 0
+    end
+    for name, w in pairs(game.watchers) do
+        if not canUseFurnace(name, w.r, w.c) then
+            game.watchers[name] = nil
+        elseif tick or game.dirtyFurnaces[fkey(w.r, w.c)] then
+            if game.onFurnace then
+                game.onFurnace(name, w.r, w.c)
+            end
+        end
+    end
+    game.dirtyFurnaces = {}
+
+    for key, f in pairs(game.furnaces) do
+        if f.input.item == nil and f.fuel.item == nil and f.output.item == nil then
+            game.furnaces[key] = nil
+        end
+    end
+end
+
+-- client: hostun yolladığı furnace durumunu ekrana yaz
+function game.setFurnace(snapshot)
+    game.hud.furnace = snapshot
+end
+
+-- save için / save'den
+function game.exportFurnaces()
+    local list = {}
+    for key, f in pairs(game.furnaces) do
+        local r, c = key:match("^(%d+),(%d+)$")
+        list[#list + 1] = {
+            r = tonumber(r), c = tonumber(c), progress = f.progress,
+            input = { item = f.input.item, count = f.input.count },
+            fuel = { item = f.fuel.item, count = f.fuel.count },
+            output = { item = f.output.item, count = f.output.count },
+        }
+    end
+    return list
+end
+
+function game.importFurnaces(list)
+    game.furnaces = {}
+    if list == nil then
+        return
+    end
+    for _, d in ipairs(list) do
+        if type(d.r) == "number" and type(d.c) == "number" and game.stationAtCell(d.r, d.c) == "furnace" then
+            local f = newFurnace()
+            for _, part in ipairs(PARTS) do
+                local slot = d[part]
+                local item = slot and items.list[slot.item]
+                if item and type(slot.count) == "number" and slot.count >= 1 and slot.count <= item.stack then
+                    f[part].item, f[part].count = slot.item, slot.count
+                end
+            end
+            -- yalnızca doğru türde eşya kalsın
+            if f.input.item and not registry.smelting[f.input.item] then
+                f.input.item, f.input.count = nil, 0
+            end
+            if f.fuel.item and f.fuel.item ~= "coal" then
+                f.fuel.item, f.fuel.count = nil, 0
+            end
+            if type(d.progress) == "number" and d.progress >= 0 and f.input.item then
+                f.progress = d.progress
+            end
+            game.furnaces[fkey(d.r, d.c)] = f
+        end
+    end
+end
+
 function game.draw()
     for name, p in pairs(game.players) do
         if game.online[name] and not game.isDead(name) then
@@ -796,8 +1100,9 @@ function game.draw()
             love.graphics.rectangle("fill", p.x, p.y, 32, 32)
             -- hasar almışsa kafasının üstünde küçük can çubuğu
             local v = game.vitals[name]
-            if v and v.hp < game.maxHealth then
-                local fraction = math.max(0, math.min(1, v.hp / game.maxHealth))
+            local maxHp = v and (v.max or game.maxHpOf(name)) or game.maxHealth
+            if v and v.hp < maxHp then
+                local fraction = math.max(0, math.min(1, v.hp / maxHp))
                 love.graphics.setColor(0, 0, 0, 0.7)
                 love.graphics.rectangle("fill", p.x - 1, p.y - 9, 34, 6)
                 love.graphics.setColor(1 - fraction, fraction, 0.1)
@@ -860,8 +1165,8 @@ function game.ensurePlayer(name)
     -- can: bu oturumda zaten varsa dokunma, yoksa kayıttan (ya da dolu) başlat
     if game.vitals[name] == nil then
         local hp = p.health
-        if hp == nil or hp <= 0 or hp > game.maxHealth then
-            hp = game.maxHealth
+        if hp == nil or hp <= 0 or hp > game.maxHpOf(name) then
+            hp = game.maxHpOf(name)
         end
         game.vitals[name] = { hp = hp, dead = false, timer = 0, sinceHit = 0 }
         syncVitals(name)
@@ -958,7 +1263,16 @@ function game.refreshHud()
         game.hud.selected = me.selected
         game.hud.slots = me.slots
         game.hud.job = me.job
+        local w = game.watchers[game.me]
+        game.hud.furnace = w and game.furnaceSnapshot(w.r, w.c) or nil
+        local cw = game.cwatchers[game.me]
+        game.hud.chest = cw and game.chestSnapshot(cw.r, cw.c) or nil
+        game.hud.armor = me.armor
+        game.hud.food, game.hud.water = me.food or 100, me.water or 100
+        game.hud.sleeping = game.sleeping[game.me]
     end
 end
+
+require("survival")(game)
 
 return game

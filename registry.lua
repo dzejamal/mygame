@@ -16,6 +16,8 @@ registry.startKit = {}   -- yeni oyuncunun başlangıç eşyaları ({item=, coun
 registry.stations = {}   -- registry.stations[blokİsmi] = { title = "Craft Table" }   (craft istasyonları)
 registry.recipes = {}    -- registry.recipes[eşyaİsmi] = tarif
 registry.recipeList = {} -- tarifler content.lua'da yazıldığı sırayla
+registry.veinSpawns = {} -- maden damarı dağılımı (veinspawn satırları)
+registry.smelting = {}   -- registry.smelting[girişEşyası] = { output=, time=, coal=, yield= }  (furnace tariflerinden çıkar)
 registry.layers = { "base", "ground", "elevation" }   -- çizim sırası (alttan üste)
 
 -- kategori kodları (id'nin son iki hanesi)
@@ -153,6 +155,18 @@ registry.refinedmetal = resourceKind("refinedmetals")
 registry.craftedmaterial = resourceKind("craftedmaterials")
 registry.plant = resourceKind("plants", "plant")
 
+-- alet kademesi: güce göre 1 taş (10), 2 demir (15), 3 çelik (22), 4 titanyum (30). Maden damarları bu kademeyi ister.
+local function tierOf(strength)
+    if strength >= 30 then
+        return 4
+    elseif strength >= 22 then
+        return 3
+    elseif strength >= 15 then
+        return 2
+    end
+    return 1
+end
+
 -- kazma aletleri: (id, isim, güç, dayanıklılık, renk, etiket). Hep tek yığın.
 -- tip (item.type) = blokların 'tool' alanıyla eşleşen isim: axe, pickaxe, shovel, hammer, scissors
 local function diggerKind(category, itemType)
@@ -163,6 +177,7 @@ local function diggerKind(category, itemType)
         checkPositive(d.durability, "dayanıklılık (durability)", d.name)
         item.strength = d.strength
         item.durability = d.durability
+        item.tier = tierOf(d.strength)
     end
 end
 registry.axe = diggerKind("axes", "axe")
@@ -374,6 +389,108 @@ function registry.natural(...)
     addBlock(d, "naturals")
 end
 
+-- maden damarı: (id, isim, renk, can, alet, düşen, kademe, enAz, enÇok [, etiket])   kategori 18, elevation, katı
+-- kademe: bu damarı kırmak için aletin en az hangi kademede olması gerek (1 taş, 2 demir, 3 çelik, 4 titanyum).
+-- Doğru tür alet + yeterli kademe yoksa damar hiç hasar almaz. Kırılınca enAz..enÇok tane düşen eşya düşer.
+function registry.vein(...)
+    local d = readArgs({ "id", "name", "color", "health", "tool", "drop", "tier", "dropMin", "dropMax", "label" }, ...)
+    d.layer, d.solid, d.placeable = "elevation", true, false
+    if d.health == nil or d.drop == nil then
+        fail("damar '" .. tostring(d.name) .. "' için can (health) ve düşen eşya (drop) yazmalısın")
+    end
+    for _, key in ipairs({ "tier", "dropMin", "dropMax" }) do
+        if type(d[key]) ~= "number" or d[key] < 1 or d[key] % 1 ~= 0 then
+            fail("damar '" .. tostring(d.name) .. "' için " .. key .. " 1 ya da daha büyük tam sayı olmalı")
+        end
+    end
+    if d.tier > 4 then
+        fail("damar '" .. d.name .. "' kademesi 1 ile 4 arasında olmalı")
+    end
+    if d.dropMin > d.dropMax then
+        fail("damar '" .. d.name .. "' için enAz, enÇok'tan büyük olamaz")
+    end
+    addBlock(d, "naturals")
+    local block = registry.blocks[d.id]
+    block.vein = true
+    block.tier, block.dropMin, block.dropMax = d.tier, d.dropMin, d.dropMax
+    block.label = d.label or defaultLabel(d.name)
+end
+
+-- damarların dünyada nerede çıkacağı: veinspawn(damar, enAzMesafe, enÇokMesafe, küme, enAzBoyut, enÇokBoyut)
+-- mesafe: doğma noktasından hücre cinsinden. Değerli damarlar uzakta. Her küme enAz..enÇok blokluk bir yığın.
+function registry.veinspawn(name, from, to, clusters, min, max)
+    local at = where()
+    for _, v in ipairs({ from, to, clusters, min, max }) do
+        if type(v) ~= "number" then
+            error(at .. ": veinspawn('" .. tostring(name) .. "', mesafe, mesafe, küme, boyut, boyut) için sayı yazmalısın", 0)
+        end
+    end
+    registry.veinSpawns[#registry.veinSpawns + 1] =
+        { name = name, from = from, to = to, clusters = clusters, min = min, max = max, where = at }
+end
+
+-- ---- işlevli bloklar: kapı, sandık, kamp ateşi, lamba -----------------------------------
+-- (id, isim, renk, can, alet, etiket [, stack, ışıkYarıçapı])   elevation katmanı, yere konur, sağ tık / E ile kullanılır
+--   door: sağ tıkla açılır/kapanır. Kapalıyken katı, açıkken geçilir. Zombiler kapıyı açamaz.
+--   chest: E ile açılır, içine eşya konur (herkes erişebilir). Kırılınca içindekiler yere düşer.
+--   campfire / lamp: gece ışık verir (ışıkYarıçapı piksel). Yakıt/elektrik gerekmez.
+local function functional(kind, category, solid)
+    return function(...)
+        local d = readArgs({ "id", "name", "color", "health", "tool", "label", "stack", "radius" }, ...)
+        d.layer, d.solid, d.drop = "elevation", solid, d.name
+        d.stack = d.stack or 16
+        if d.health == nil or d.tool == nil then
+            fail(kind .. " '" .. tostring(d.name) .. "' için can (health) ve alet (tool) yazmalısın")
+        end
+        if kind == "campfire" or kind == "lamp" then
+            checkPositive(d.radius, "ışık yarıçapı (radius, piksel)", d.name)
+        end
+        addBlock(d, category)
+        local block = registry.blocks[d.id]
+        block.label = d.label or defaultLabel(d.name)
+        block[kind] = true
+        if kind == "campfire" or kind == "lamp" then
+            block.light = d.radius
+            block.glow = { math.min(1, block.color[1] + 0.3), math.min(1, block.color[2] + 0.2), 0.45 }
+        end
+        if kind == "chest" then
+            block.slots = 18
+            block.station = "chest"          -- E ile açılır (istasyon gibi); tarifi yok
+            registry.stations.chest = { title = "Chest" }
+        end
+        if kind == "door" then
+            -- açık hali: ayrı blok (katı değil), kırılınca yine kapı düşer
+            local open = { id = d.id + 100000, name = d.name .. "_open",
+                           color = { block.color[1] * 0.6, block.color[2] * 0.6, block.color[3] * 0.6 },
+                           layer = "elevation", solid = false, health = d.health, tool = d.tool,
+                           drop = d.name, placeable = false }
+            addBlock(open, nil)
+            local ob = registry.blocks[open.id]
+            ob.door, ob.isOpen, ob.label = true, true, "open"
+            ob.closedId = d.id
+            block.openId = open.id
+        end
+    end
+end
+registry.door = functional("door", "misc", true)
+registry.chest = functional("chest", "misc", true)
+registry.campfire = functional("campfire", "misc", false)
+registry.lamp = functional("lamp", "lights", true)
+registry.bed = functional("bed", "misc", false)
+
+-- yeniden doğma: regrow(blokİsmi, saniye): bu blok kırılınca o kadar saniye sonra aynı yerde tekrar çıkar
+registry.regrows = {}
+function registry.regrow(name, seconds)
+    registry.regrows[#registry.regrows + 1] = { name = name, seconds = seconds, where = where() }
+end
+
+-- ekim: crop(tohum, bitki, enAz, enÇok): olgun bitkiden enAz..enÇok bitki + 1..2 tohum düşer
+registry.crops = {}
+function registry.crop(seed, plant, min, max)
+    local at = where()
+    registry.crops[#registry.crops + 1] = { seed = seed, plant = plant, min = min, max = max, where = at }
+end
+
 -- kategorisiz, tamamen serbest blok (isimli yazım): block{ id=, name=, layer=, color=, solid=, ... }
 function registry.block(d)
     if type(d) ~= "table" then
@@ -462,6 +579,43 @@ function registry.finish()
             item.ranged.where = nil
         end
     end
+    local cropOf = {}
+    for _, cr in ipairs(registry.crops) do
+        local seed, plant = registry.items[cr.seed], registry.items[cr.plant]
+        if seed == nil or seed.type ~= "seed" then
+            error(cr.where .. ": crop'taki '" .. tostring(cr.seed) .. "' bir tohum (seed) değil", 0)
+        end
+        if plant == nil then
+            error(cr.where .. ": crop'taki '" .. tostring(cr.plant) .. "' diye bir eşya yok", 0)
+        end
+        if cr.min < 1 or cr.max < cr.min then
+            error(cr.where .. ": crop '" .. cr.seed .. "' için enAz/enÇok tutarsız", 0)
+        end
+        cropOf[cr.seed] = cr
+    end
+    for _, item in pairs(registry.items) do
+        if item.type == "seed" and cropOf[item.name] == nil then
+            error("tohum '" .. item.name .. "' için content.lua'da crop(...) satırı yok", 0)
+        end
+    end
+    registry.cropOf = cropOf
+    for _, g in ipairs(registry.regrows) do
+        local block = registry.byName[g.name]
+        if block == nil or type(g.seconds) ~= "number" or g.seconds <= 0 then
+            error(g.where .. ": regrow('" .. tostring(g.name) .. "', saniye) için geçerli blok ve pozitif süre yazmalısın", 0)
+        end
+        block.regrow = g.seconds
+    end
+    for _, v in ipairs(registry.veinSpawns) do
+        local block = registry.byName[v.name]
+        if block == nil or not block.vein then
+            error(v.where .. ": veinspawn'daki '" .. v.name .. "' diye bir maden damarı (vein) yok", 0)
+        end
+        if v.min < 1 or v.max < v.min or v.clusters < 0 or v.to < v.from then
+            error(v.where .. ": '" .. v.name .. "' dağılımındaki sayılar tutarsız", 0)
+        end
+        v.where = nil
+    end
     for _, r in ipairs(registry.recipeList) do
         local out = registry.items[r.output]
         if out == nil then
@@ -474,6 +628,26 @@ function registry.finish()
             error(r.where .. ": '" .. r.output .. "' süresi sıfır ya da pozitif sayı olmalı", 0)
         end
         for _, st in ipairs(r.stations) do
+            if st == "furnace" then
+                -- furnace tarifi = tek bir giriş eşyası (sayısı 1) + kömür. Furnace'ın kendi slotlarında pişer.
+                local source, coal = nil, 0
+                for _, input in ipairs(r.inputs) do
+                    if input.item == "coal" then
+                        coal = coal + input.count
+                    elseif source == nil and input.count == 1 then
+                        source = input.item
+                    else
+                        error(r.where .. ": furnace tarifi '" .. r.output .. "' tek bir giriş eşyası (sayısı 1) ve istersen coal içermeli", 0)
+                    end
+                end
+                if source == nil then
+                    error(r.where .. ": furnace tarifi '" .. r.output .. "' için giriş eşyası yok", 0)
+                end
+                if registry.smelting[source] then
+                    error(r.where .. ": '" .. source .. "' zaten başka bir furnace tarifinin girişi", 0)
+                end
+                registry.smelting[source] = { output = r.output, time = r.time, coal = coal, yield = r.yield }
+            end
             if st ~= "hand" and registry.stations[st] == nil then
                 error(r.where .. ": '" .. r.output .. "' tarifindeki istasyon '" .. st .. "' tanımlı değil (hand ya da bir station)", 0)
             end

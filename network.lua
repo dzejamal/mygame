@@ -81,6 +81,95 @@ function network.sendCancel()
     peer:send("cancel,1")
 end
 
+-- client çağırır: furnace menüsünü aç / kapat, eşya koy / al
+function network.sendFurnaceOpen(r, c)
+    peer:send("fopen," .. r .. ":" .. c)
+end
+
+function network.sendFurnaceClose()
+    peer:send("fclose,1")
+end
+
+-- slot: envanter slotu, amount: 1 = tek tane, 0 = yığının tamamı
+function network.sendFurnacePut(r, c, slot, amount)
+    peer:send("fput," .. r .. ":" .. c .. ":" .. slot .. ":" .. amount)
+end
+
+-- part: "input" | "fuel" | "output"
+function network.sendFurnaceTake(r, c, part)
+    peer:send("ftake," .. r .. ":" .. c .. ":" .. part)
+end
+
+-- host çağırır: furnace durumunu o oyuncuya yolla
+function network.sendFurnace(name, r, c)
+    local target = peerByName[name]
+    if target == nil then
+        return
+    end
+    local s = game.furnaceSnapshot(r, c)
+    local function part(slot)
+        return (slot.item or "-") .. ":" .. slot.count
+    end
+    target:send(string.format("fstate,%d:%d:%s:%s:%s:%d", r, c, part(s.input), part(s.fuel), part(s.output),
+        math.floor(s.progress * 1000)))
+end
+
+-- ---- hayatta kalma mesajları ----
+function network.sendTime()
+    if net then
+        net:broadcast("time," .. game.timeMessage())
+    end
+end
+
+function network.sendZombies()
+    if net then
+        net:broadcast("zom," .. game.zombiesText())
+    end
+end
+
+function network.sendShot(x1, y1, x2, y2)
+    game.addShot(x1, y1, x2, y2)
+    if net then
+        net:broadcast(string.format("shot,%d:%d:%d:%d", x1, y1, x2, y2))
+    end
+end
+
+function network.sendCrop(r, c, seed, stage)
+    if net then
+        net:broadcast(string.format("crop,%d:%d:%s:%d", r, c, seed, stage))
+    end
+end
+
+function network.sendNeeds(name)
+    local target = peerByName[name]
+    if target then
+        target:send("needs," .. game.needsText(name))
+    end
+end
+
+function network.sendChest(name, r, c)
+    local target = peerByName[name]
+    if target then
+        target:send("cstate," .. game.chestText(r, c))
+    end
+end
+
+function network.sendChestOpen(r, c)
+    peer:send("copen," .. r .. ":" .. c)
+end
+
+function network.sendChestClose()
+    peer:send("cclose,1")
+end
+
+function network.sendChestPut(r, c, slot, amount)
+    peer:send("cput," .. r .. ":" .. c .. ":" .. slot .. ":" .. amount)
+end
+
+function network.sendChestTake(r, c, index, amount)
+    peer:send("ctake," .. r .. ":" .. c .. ":" .. index .. ":" .. amount)
+end
+
 -- host çağırır: o oyuncuya craft işini bildir ("çıkanEşya:süre" ya da "none")
 function network.sendJob(name)
     local target = peerByName[name]
@@ -223,6 +312,54 @@ function network.update()
                     game.readInventoryText(rest)
                 end
 
+                if kind == "time" then
+                    local clock, nights = string.match(rest, "^(%d+):(%d+)$")
+                    if clock then
+                        game.setTime(tonumber(clock), tonumber(nights))
+                    end
+                end
+
+                if kind == "zom" then
+                    game.readZombiesText(rest)
+                end
+
+                if kind == "shot" then
+                    local x1, y1, x2, y2 = string.match(rest, "^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
+                    if x1 then
+                        game.addShot(tonumber(x1), tonumber(y1), tonumber(x2), tonumber(y2))
+                    end
+                end
+
+                if kind == "crop" then
+                    local r, c, seed, stage = string.match(rest, "^(%d+):(%d+):([%w_]+):(%d)$")
+                    if r then
+                        game.setCrop(tonumber(r), tonumber(c), seed, tonumber(stage))
+                    end
+                end
+
+                if kind == "needs" then
+                    local food, water, sleeping = string.match(rest, "^(%d+):(%d+):([01])$")
+                    if food then
+                        game.setNeeds(tonumber(food), tonumber(water), sleeping == "1")
+                    end
+                end
+
+                if kind == "cstate" then
+                    game.readChestText(rest)
+                end
+
+                if kind == "fstate" then
+                    local r, c, i, iN, f, fN, o, oN, prog = string.match(rest,
+                        "^(%d+):(%d+):([%w_%-]+):(%d+):([%w_%-]+):(%d+):([%w_%-]+):(%d+):(%d+)$")
+                    if r then
+                        local function slot(item, count)
+                            return { item = item ~= "-" and item or nil, count = tonumber(count) }
+                        end
+                        game.setFurnace({ r = tonumber(r), c = tonumber(c), progress = tonumber(prog) / 1000,
+                            input = slot(i, iN), fuel = slot(f, fN), output = slot(o, oN) })
+                    end
+                end
+
                 if kind == "job" then
                     local output, total = string.match(rest, "^([%w_]+):([%d%.]+)$")
                     if output then
@@ -233,9 +370,9 @@ function network.update()
                 end
 
                 if kind == "vital" then
-                    local name, hp, dead = string.match(rest, "^([%w_]+):(%d+):([01])$")
+                    local name, hp, dead, max = string.match(rest, "^([%w_]+):(%d+):([01]):?(%d*)$")
                     if name then
-                        game.setVitals(name, tonumber(hp), dead == "1")
+                        game.setVitals(name, tonumber(hp), dead == "1", tonumber(max))
                     end
                 end
 
@@ -262,6 +399,11 @@ function network.update()
                         for _, layer in ipairs({ "ground", "elevation" }) do
                             event.peer:send("world," .. layer .. ":" .. world.serializeLayer(layer))
                             event.peer:send("damages," .. layer .. ":" .. world.serializeDamage(layer))
+                        end
+                        event.peer:send("time," .. game.timeMessage())
+                        for key, crop in pairs(game.crops) do
+                            local r, c = string.match(key, "^(%d+),(%d+)$")
+                            event.peer:send(string.format("crop,%d:%d:%s:%d", r, c, crop.seed, crop.stage))
                         end
                         for _, drop in pairs(game.drops) do
                             event.peer:send("drop," .. dropText(drop))
@@ -292,7 +434,7 @@ function network.update()
                     local r, c, b = string.match(rest, "^(%d+):(%d+):(%d)$")
                     if name and r and c and b then
                         if tonumber(b) == 2 then
-                            game.place(name, tonumber(r), tonumber(c))
+                            game.interact(name, tonumber(r), tonumber(c))
                         end
                     end
                 end
@@ -330,6 +472,68 @@ function network.update()
                     end
                 end
 
+                if kind == "copen" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c = string.match(rest, "^(%d+):(%d+)$")
+                    if name and r then
+                        game.watchChest(name, tonumber(r), tonumber(c))
+                    end
+                end
+
+                if kind == "cclose" then
+                    local name = nameByConn[event.peer:index()]
+                    if name then
+                        game.unwatchChest(name)
+                    end
+                end
+
+                if kind == "cput" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c, slot, amount = string.match(rest, "^(%d+):(%d+):(%d+):(%d+)$")
+                    if name and r then
+                        game.chestPut(name, tonumber(r), tonumber(c), tonumber(slot), tonumber(amount))
+                    end
+                end
+
+                if kind == "ctake" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c, index, amount = string.match(rest, "^(%d+):(%d+):(%d+):(%d+)$")
+                    if name and r then
+                        game.chestTake(name, tonumber(r), tonumber(c), tonumber(index), tonumber(amount))
+                    end
+                end
+
+                if kind == "fopen" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c = string.match(rest, "^(%d+):(%d+)$")
+                    if name and r then
+                        game.watchFurnace(name, tonumber(r), tonumber(c))
+                    end
+                end
+
+                if kind == "fclose" then
+                    local name = nameByConn[event.peer:index()]
+                    if name then
+                        game.unwatchFurnace(name)
+                    end
+                end
+
+                if kind == "fput" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c, slot, amount = string.match(rest, "^(%d+):(%d+):(%d+):(%d+)$")
+                    if name and r then
+                        game.furnacePut(name, tonumber(r), tonumber(c), tonumber(slot), tonumber(amount))
+                    end
+                end
+
+                if kind == "ftake" then
+                    local name = nameByConn[event.peer:index()]
+                    local r, c, part = string.match(rest, "^(%d+):(%d+):(%a+)$")
+                    if name and r then
+                        game.furnaceTake(name, tonumber(r), tonumber(c), part)
+                    end
+                end
+
                 if kind == "cancel" then
                     local name = nameByConn[event.peer:index()]
                     if name then
@@ -361,6 +565,8 @@ function network.update()
                     game.keys[name] = nil
                     game.mining[name] = nil
                     game.online[name] = nil
+                    game.watchers[name] = nil
+                    game.cwatchers[name] = nil
                     peerByName[name] = nil
                 end
                 nameByConn[event.peer:index()] = nil

@@ -1,4 +1,5 @@
 local blocks = require "blocks"
+local registry = require "registry"
 
 local world = {}
 
@@ -89,6 +90,57 @@ function world.generate()
                         end
                     end
                 end
+            end
+        end
+    end
+end
+
+-- maden damarlarını yerleştir (registry.veinSpawns). Boş elevation hücrelerine, doğma noktasından
+-- uzaklığa göre kümeler halinde. Yeni haritada bir kez, eski save'lerde de bir kez çalışır (main.lua).
+function world.placeVeins()
+    local sr, sc = world.spawnCell()
+    for _, v in ipairs(registry.veinSpawns) do
+        local id = blocks.byName[v.name].id
+        for _ = 1, v.clusters do
+            for _ = 1, 60 do
+                local r, c = math.random(1, world.rows), math.random(1, world.cols)
+                local dist = math.sqrt((r - sr) ^ 2 + (c - sc) ^ 2)
+                if dist >= v.from and dist <= v.to and world.layers.elevation[r][c] == 0 then
+                    local rr, cc = r, c
+                    for _ = 1, math.random(v.min, v.max) do
+                        if world.inBounds(rr, cc) and world.layers.elevation[rr][cc] == 0 then
+                            world.layers.elevation[rr][cc] = id
+                        end
+                        local dir = math.random(1, 4)
+                        if dir == 1 then rr = rr + 1 elseif dir == 2 then rr = rr - 1
+                        elseif dir == 3 then cc = cc + 1 else cc = cc - 1 end
+                    end
+                    break
+                end
+            end
+        end
+    end
+end
+
+-- göller: boş elevation hücrelerine rastgele yürüyüşle 15-40 hücrelik su kütleleri
+function world.placeLakes(count)
+    local lake = blocks.byName["lake"].id
+    local sr, sc = world.spawnCell()
+    for _ = 1, count do
+        for _ = 1, 60 do
+            local r, c = math.random(1, world.rows), math.random(1, world.cols)
+            if math.sqrt((r - sr) ^ 2 + (c - sc) ^ 2) >= 12 and world.layers.elevation[r][c] == 0 then
+                local rr, cc = r, c
+                for _ = 1, math.random(15, 40) do
+                    if world.inBounds(rr, cc) and world.layers.elevation[rr][cc] == 0
+                        and math.sqrt((rr - sr) ^ 2 + (cc - sc) ^ 2) >= 8 then
+                        world.layers.elevation[rr][cc] = lake
+                    end
+                    local dir = math.random(1, 4)
+                    if dir == 1 then rr = rr + 1 elseif dir == 2 then rr = rr - 1
+                    elseif dir == 3 then cc = cc + 1 else cc = cc - 1 end
+                end
+                break
             end
         end
     end
@@ -206,7 +258,7 @@ function world.draw(left, top, width, height)
                     love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
                     -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
                     local block = blocks.list[id]
-                    if block.station then
+                    if block.station or block.vein or block.door or block.light then
                         love.graphics.setColor(1, 1, 1)
                         love.graphics.print(block.label, (c - 1) * world.size + 2, (r - 1) * world.size + 9)
                     end

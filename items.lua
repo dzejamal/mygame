@@ -26,6 +26,16 @@ function items.digs(name)
     return item ~= nil and item.durability ~= nil and item.strength ~= nil and item.attack == nil
 end
 
+-- Bu alet (isim ya da nil = el) bu bloğu kırabilir mi? Kademesi (tier) olan blokta (maden damarı)
+-- doğru türde ve yeterli kademede alet şart; el ya da yanlış alet hiç hasar vermez.
+function items.canBreak(itemName, block)
+    if block.tier == nil then
+        return true
+    end
+    local item = itemName and items.digs(itemName) and items.list[itemName] or nil
+    return item ~= nil and item.type == block.tool and item.tier ~= nil and item.tier >= block.tier
+end
+
 -- Verilen alet (isim ya da nil = el) bu bloğa saniyede kaç hasar verir?
 -- Bloğa uygun alet tam gücünü, değilse %20'sini uygular.
 function items.damagePerSecond(itemName, block)

@@ -13,6 +13,7 @@ ui.picked = nil        -- taşımak için seçilen slot (yoksa nil)
 ui.station = nil       -- açık istasyon menüsü: blok ismi ("crafttable" ...), yoksa nil
 ui.selected = nil      -- craft listesinde seçili tarif (çıkan eşyanın ismi)
 ui.scroll = 0          -- craft listesi kaç satır kaydırıldı
+ui.cell = nil          -- açık istasyon menüsünün hücresi { r, c }
 
 local SLOT = 48
 local GAP = 4
@@ -24,6 +25,7 @@ local COLS = 8
 function ui.toggle()
     if ui.station then
         ui.station = nil
+        ui.cell = nil
         ui.open = true
     else
         ui.open = not ui.open
@@ -31,15 +33,17 @@ function ui.toggle()
     ui.picked = nil
 end
 
--- E: istasyon menüsünü aç (envanter kapanır, ikisi karışmaz)
-function ui.openStation(name)
+-- E: istasyon menüsünü aç (envanter kapanır, ikisi karışmaz). r, c = istasyonun hücresi
+function ui.openStation(name, r, c)
     ui.station = name
+    ui.cell = r and { r, c } or nil
     ui.open = false
     ui.picked = nil
 end
 
 function ui.closeAll()
     ui.station = nil
+    ui.cell = nil
     ui.open = false
     ui.picked = nil
 end
@@ -50,6 +54,22 @@ end
 
 local function craftVisible()
     return ui.open or ui.station ~= nil
+end
+
+-- furnace menüsü: craft listesi yerine furnace'ın slotları; envanter de yanında açık durur
+local function furnaceMode()
+    return ui.station == "furnace" and ui.cell ~= nil
+end
+ui.furnaceMode = furnaceMode
+
+-- sandık menüsü: 18 slot, envanter yanında açık
+local function chestMode()
+    return ui.station == "chest" and ui.cell ~= nil
+end
+ui.chestMode = chestMode
+
+local function showInventory()
+    return ui.open or furnaceMode() or chestMode()
 end
 
 -- açık menünün tarif listesi (envanter: "hand", istasyon: o istasyonun tarifleri)
@@ -131,7 +151,7 @@ end
 
 -- mouse (x, y) hangi slotun üstünde? (yoksa nil)
 function ui.slotAt(x, y)
-    local count = ui.open and game.slotCount or game.hotbarSize
+    local count = showInventory() and game.slotCount or game.hotbarSize
     for i = 1, count do
         local sx, sy = ui.slotPosition(i)
         if x >= sx and x < sx + SLOT and y >= sy and y < sy + SLOT then
@@ -146,7 +166,7 @@ function ui.overUi(x, y)
     if ui.slotAt(x, y) then
         return true
     end
-    if ui.open then
+    if showInventory() then
         local px, py, pw, ph = panelRect()
         if inside(x, y, px, py, pw, ph) then
             return true
@@ -210,7 +230,7 @@ end
 --   "cancel"                       -> CANCEL'a basıldı
 --   nil                            -> liste seçimi değişti ya da boş yere tıklandı
 function ui.craftClick(x, y)
-    if not craftVisible() then
+    if not craftVisible() or furnaceMode() or chestMode() then
         return nil
     end
     local list = recipeList()
@@ -242,7 +262,7 @@ end
 
 -- fare tekerleği: craft listesini kaydır
 function ui.wheel(dy, x, y)
-    if not craftVisible() then
+    if not craftVisible() or furnaceMode() or chestMode() then
         return
     end
     local list = recipeList()
@@ -299,15 +319,31 @@ end
 -- sol üstte can çubuğu; ölünce ekran kızarır
 local function drawHealth()
     local v = game.vitals[game.me]
-    local hp = v and (v.dead and 0 or math.ceil(v.hp - 0.001)) or game.maxHealth
-    local fraction = math.max(0, math.min(1, hp / game.maxHealth))
+    local maxHp = v and v.max or game.maxHpOf(game.me)
+    local hp = v and (v.dead and 0 or math.ceil(v.hp - 0.001)) or maxHp
+    local fraction = math.max(0, math.min(1, hp / maxHp))
     local x, y, w, h = 12, 12, 200, 18
     love.graphics.setColor(0, 0, 0, 0.6)
     love.graphics.rectangle("fill", x - 2, y - 2, w + 4, h + 4)
     love.graphics.setColor(1 - fraction * 0.8, 0.15 + fraction * 0.7, 0.15)
     love.graphics.rectangle("fill", x, y, w * fraction, h)
     love.graphics.setColor(1, 1, 1)
-    love.graphics.print("HP " .. hp .. "/" .. game.maxHealth, x + 6, y + 2)
+    love.graphics.print("HP " .. hp .. "/" .. maxHp, x + 6, y + 2)
+    -- açlık (turuncu) ve susuzluk (mavi) çubukları
+    local food, water = game.hud.food or 100, game.hud.water or 100
+    love.graphics.setColor(0, 0, 0, 0.6)
+    love.graphics.rectangle("fill", x - 2, y + 22, w + 4, 22)
+    love.graphics.setColor(0.9, 0.55, 0.15)
+    love.graphics.rectangle("fill", x, y + 24, w * food / 100, 8)
+    love.graphics.setColor(0.3, 0.55, 1)
+    love.graphics.rectangle("fill", x, y + 34, w * water / 100, 8)
+    love.graphics.setColor(1, 1, 1, 0.85)
+    local armor = game.hud.armor and (" | " .. game.hud.armor) or ""
+    love.graphics.print(game.timeText() .. armor .. (game.hud.sleeping and "  Zzz..." or ""), x + 6, y + 48)
+    if food <= 0 or water <= 0 then
+        love.graphics.setColor(1, 0.3, 0.3)
+        love.graphics.print(food <= 0 and "STARVING!" or "DEHYDRATED!", x + 6, y + 64)
+    end
     if v and v.dead then
         love.graphics.setColor(0.6, 0, 0, 0.35)
         love.graphics.rectangle("fill", 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
@@ -451,6 +487,201 @@ local function drawCraftPanel()
     end
 end
 
+-- ---------------------------------------------------------------- furnace paneli
+
+-- giriş, yakıt, çıkış kutuları (x, y, genişlik, yükseklik)
+local BOX = 64
+local function furnaceBoxes()
+    local px, py = craftRect()
+    return {
+        input = { px + 30, py + 56, BOX, BOX },
+        fuel = { px + 30, py + 160, BOX, BOX },
+        output = { px + 326, py + 108, BOX, BOX },
+    }
+end
+
+-- açık furnace'ın ekrandaki durumu (host: doğrudan, client: hostun yolladığı)
+local function furnaceData()
+    local f = game.hud.furnace
+    if f and ui.cell and f.r == ui.cell[1] and f.c == ui.cell[2] then
+        return f
+    end
+    return { progress = 0, input = { count = 0 }, fuel = { count = 0 }, output = { count = 0 } }
+end
+
+-- Furnace menüsünde tıklama. Yapılacak işi döndürür:
+--   "put", slot, miktar   -> envanter slotundaki eşyayı furnace'a koy (miktar 1: sağ tık, 0: yığının tamamı)
+--   "take", parça         -> furnace slotundakini envantere al ("input" | "fuel" | "output")
+--   nil
+function ui.furnaceClick(x, y, button)
+    if not furnaceMode() then
+        return nil
+    end
+    for part, b in pairs(furnaceBoxes()) do
+        if inside(x, y, b[1], b[2], b[3], b[4]) then
+            if button == 1 then
+                return "take", part
+            end
+            return nil
+        end
+    end
+    local slot = ui.slotAt(x, y)
+    local s = slot and game.hud.slots[slot]
+    if s and s.item then
+        return "put", slot, button == 2 and 1 or 0
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------- sandık paneli
+local CB = 56
+local function chestBoxes()
+    local px, py = craftRect()
+    local boxes = {}
+    for i = 1, 18 do
+        local col, row = (i - 1) % 6, math.floor((i - 1) / 6)
+        boxes[i] = { px + 20 + col * (CB + 8), py + 40 + row * (CB + 8), CB, CB }
+    end
+    return boxes
+end
+
+local function chestData()
+    local ch = game.hud.chest
+    if ch and ui.cell and ch.r == ui.cell[1] and ch.c == ui.cell[2] then
+        return ch
+    end
+    local slots = {}
+    for i = 1, 18 do
+        slots[i] = { count = 0 }
+    end
+    return { slots = slots }
+end
+
+-- Sandık menüsünde tıklama:
+--   "take", index, miktar  -> sandık slotunu envantere al (sol: hepsi, sağ: 1 tane)
+--   "put", slot, miktar    -> envanter slotunu sandığa koy (sol: hepsi, sağ: 1 tane)
+function ui.chestClick(x, y, button)
+    if not chestMode() then
+        return nil
+    end
+    local data = chestData()
+    for i, b in ipairs(chestBoxes()) do
+        if inside(x, y, b[1], b[2], b[3], b[4]) then
+            if data.slots[i].item then
+                return "take", i, button == 2 and 1 or 0
+            end
+            return nil
+        end
+    end
+    local slot = ui.slotAt(x, y)
+    local s = slot and game.hud.slots[slot]
+    if s and s.item then
+        return "put", slot, button == 2 and 1 or 0
+    end
+    return nil
+end
+
+local function drawChestPanel()
+    local px, py, pw, ph = craftRect()
+    local data = chestData()
+    love.graphics.setColor(0, 0, 0, 0.55)
+    love.graphics.rectangle("fill", px, py, pw, ph)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.print("Chest", px + 8, py + 8)
+    love.graphics.setColor(1, 1, 1, 0.35)
+    love.graphics.print("E / ESC: close", px + pw - 100, py + 8)
+    for i, b in ipairs(chestBoxes()) do
+        local slot = data.slots[i]
+        love.graphics.setColor(0, 0, 0, 0.6)
+        love.graphics.rectangle("fill", b[1], b[2], b[3], b[4])
+        love.graphics.setColor(1, 1, 1, 0.5)
+        love.graphics.rectangle("line", b[1], b[2], b[3], b[4])
+        local item = slot.item and items.list[slot.item]
+        if item then
+            love.graphics.setColor(item.color)
+            love.graphics.rectangle("fill", b[1] + 12, b[2] + 6, 32, 32)
+            love.graphics.setColor(1, 1, 1)
+            love.graphics.print(item.label, b[1] + 4, b[2] + 40)
+            local text = tostring(slot.count)
+            love.graphics.print(text, b[1] + b[3] - 4 - 7 * #text, b[2] + 40)
+        end
+    end
+    love.graphics.setColor(1, 1, 1, 0.55)
+    love.graphics.printf("Click an inventory item: put it in (right click: 1).\nClick a chest slot: take it (right click: 1).\nAnyone can open it.",
+        px + 8, py + 240, pw - 16, "left")
+end
+
+local function drawBox(b, label, slot)
+    love.graphics.setColor(1, 1, 1, 0.8)
+    love.graphics.print(label, b[1], b[2] - 18)
+    love.graphics.setColor(0, 0, 0, 0.6)
+    love.graphics.rectangle("fill", b[1], b[2], b[3], b[4])
+    love.graphics.setColor(1, 1, 1, 0.6)
+    love.graphics.rectangle("line", b[1], b[2], b[3], b[4])
+    local item = slot.item and items.list[slot.item]
+    if item then
+        love.graphics.setColor(item.color)
+        love.graphics.rectangle("fill", b[1] + 16, b[2] + 8, 32, 32)
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.print(item.label, b[1] + 4, b[2] + 44)
+        local text = tostring(slot.count)
+        love.graphics.print(text, b[1] + b[3] - 4 - 7 * #text, b[2] + 44)
+    end
+end
+
+local function drawFurnacePanel()
+    local px, py, pw, ph = craftRect()
+    local f = furnaceData()
+    love.graphics.setColor(0, 0, 0, 0.55)
+    love.graphics.rectangle("fill", px, py, pw, ph)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.print("Furnace", px + 8, py + 8)
+    love.graphics.setColor(1, 1, 1, 0.35)
+    love.graphics.print("E / ESC: close", px + pw - 100, py + 8)
+
+    local boxes = furnaceBoxes()
+    drawBox(boxes.input, "Input", f.input)
+    drawBox(boxes.fuel, "Fuel (coal)", f.fuel)
+    drawBox(boxes.output, "Output", f.output)
+
+    -- ilerleme çubuğu ve durum
+    local rule = f.input.item and registry.smelting[f.input.item]
+    local bx, by, bw = px + 120, py + 116, 190
+    love.graphics.setColor(0, 0, 0, 0.6)
+    love.graphics.rectangle("fill", bx, by, bw, 14)
+    love.graphics.setColor(1, 0.6, 0.15)
+    love.graphics.rectangle("fill", bx, by, bw * f.progress, 14)
+    love.graphics.setColor(1, 1, 1, 0.6)
+    love.graphics.rectangle("line", bx, by, bw, 14)
+
+    local status, color = "Put ore in the Input slot", { 1, 1, 1, 0.6 }
+    if rule then
+        status = prettyName(f.input.item) .. " -> " .. prettyName(rule.output)
+        color = { 1, 1, 1, 0.9 }
+        if f.fuel.item ~= "coal" or f.fuel.count < rule.coal then
+            status, color = "Needs " .. rule.coal .. " coal per piece", { 1, 0.45, 0.45 }
+        elseif f.output.item and (f.output.item ~= rule.output or f.output.count + rule.yield > items.list[rule.output].stack) then
+            status, color = "Output is full: take it out", { 1, 0.45, 0.45 }
+        end
+    elseif f.input.item then
+        status, color = "Cannot smelt this", { 1, 0.45, 0.45 }
+    end
+    love.graphics.setColor(color)
+    love.graphics.printf(status, bx - 10, by - 24, bw + 20, "center")
+
+    -- yardım ve eritilebilenler
+    local names = {}
+    for input in pairs(registry.smelting) do
+        names[#names + 1] = input
+    end
+    table.sort(names)
+    love.graphics.setColor(1, 1, 1, 0.55)
+    love.graphics.printf("Click an item in your inventory: put it in (right click: just 1).\n"
+        .. "Click Input / Fuel / Output: take everything out.\n"
+        .. "The furnace keeps smelting while you are away, and anyone can take from it.\n\n"
+        .. "Smeltable: " .. table.concat(names, ", "), px + 8, py + 236, pw - 16, "left")
+end
+
 -- yakında istasyon varsa ve menü kapalıysa küçük ipucu
 local function drawStationHint()
     if craftVisible() then
@@ -473,10 +704,14 @@ function ui.draw()
     end
     local hovered = ui.slotAt(mx, my)
 
-    if craftVisible() then
+    if furnaceMode() then
+        drawFurnacePanel()
+    elseif chestMode() then
+        drawChestPanel()
+    elseif craftVisible() then
         drawCraftPanel()
     end
-    if ui.open then
+    if showInventory() then
         local px, py, pw, ph = panelRect()
         love.graphics.setColor(0, 0, 0, 0.45)
         love.graphics.rectangle("fill", px, py, pw, ph)

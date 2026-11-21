@@ -46,7 +46,9 @@ local wall, ground, natural, kit = R.wall, R.ground, R.natural, R.kit
 local ammo, rangedweapon, station, armor = R.ammo, R.rangedweapon, R.station, R.armor
 local food, medical = R.food, R.medical
 local electronic, attachment, light, misc = R.electronic, R.attachment, R.light, R.misc
-local recipe = R.recipe
+local recipe, vein, veinspawn = R.recipe, R.vein, R.veinspawn
+local door, chest, campfire, lamp, crop = R.door, R.chest, R.campfire, R.lamp, R.crop
+local bed, regrow, block = R.bed, R.regrow, R.block
 
 -- ---- 01 doğrudan kaynaklar ---------------------------------------------------------
 directresource(101,  "wood",    { 0.35, 0.2, 0.08 },  "wood")
@@ -156,6 +158,14 @@ plant(215, "carrot",    { 0.95, 0.5, 0.15 }, "crot")
 plant(315, "potato",    { 0.75, 0.6, 0.35 }, "ptat")
 plant(415, "sugarcane", { 0.6, 0.85, 0.45 }, "scan")
 
+-- EKİM: crop(tohum, bitki, enAz, enÇok). Büyüme süresi tohumun 'gün' değeri = kaç GECE geçmesi gerektiği.
+-- Kürekle toprağa sağ tık = farmland olur; elinde tohumla farmland'e sağ tık = ekilir; olgunken sol tık = hasat.
+crop("wheat_seed",     "wheat",     2, 4)
+crop("carrot_seed",    "carrot",    2, 3)
+crop("potato_seed",    "potato",    2, 4)
+crop("herb_seed",      "herbs",     1, 3)
+crop("sugarcane_seed", "sugarcane", 2, 3)
+
 -- ---- 19 mermi ----------------------------------------------------------------------
 ammo(119, "arrow_wood",   { 0.6, 0.45, 0.25 }, "awod")
 ammo(219, "arrow_iron",   { 0.75, 0.75, 0.8 }, "airn")
@@ -222,19 +232,13 @@ attachment(326, "silencer",    { 0.25, 0.25, 0.3 }, "slnc", 4)
 attachment(426, "extendedmag", { 0.45, 0.45, 0.5 }, "xmag", 4)
 attachment(526, "grip",        { 0.2, 0.2, 0.2 },   "grip", 4)
 
-light(127, "electriclamp", { 1.0, 0.95, 0.6 },  "lamp", 8)
 light(227, "flashlight",   { 0.95, 0.9, 0.5 },  "flsh", 1)
-light(327, "lantern",      { 0.95, 0.75, 0.3 }, "lntr", 4)
-light(427, "streetlamp",   { 0.8, 0.8, 0.5 },   "stlp", 4)
 
 misc(128, "compass",    { 0.8, 0.3, 0.3 },   "comp", 1)
 misc(228, "binoculars", { 0.25, 0.25, 0.3 }, "bino", 1)
 misc(328, "lockpick",   { 0.7, 0.7, 0.75 },  "lckp", 8)
 misc(428, "backpack",   { 0.5, 0.35, 0.2 },  "bpck", 1)
 misc(528, "lock",       { 0.7, 0.6, 0.2 },   "lock", 8)
-misc(628, "door",       { 0.55, 0.38, 0.2 }, "door", 16)
-misc(728, "chest",      { 0.6, 0.4, 0.15 },  "chst", 16)
-misc(828, "campfire",   { 0.9, 0.5, 0.15 },  "camp", 16)
 
 -- ---- 16 duvarlar -------------------------------------------------------------------
 --    id   isim          renk              can  alet       düşen  etiket
@@ -248,19 +252,70 @@ wall( 516, "glass_block", { 0.75, 0.9, 0.95 }, 20,  "pickaxe", nil,   "glas")
 --      id   isim     katman    renk                  can  alet      düşen etiket
 ground( 117, "grass", "ground", { 0.25, 0.65, 0.25 }, 50,  "shovel", nil,  "gras")
 ground( 217, "dirt",  "base",   { 0.55, 0.4, 0.25 })    -- can yok = kırılamaz
+ground( 417, "farmland", "ground", { 0.38, 0.25, 0.14 })   -- kürekle sürülmüş toprak (tohum buraya ekilir)
 ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand", "sand")   -- kırılınca sand düşer
 
 -- ---- 18 doğal bloklar --------------------------------------------------------------
 --       id   isim    renk                can  alet   düşen
 natural( 118, "tree", { 0.35, 0.2, 0.08 }, 50,  "axe", "wood")
 
+-- İŞLEVLİ BLOKLAR: door/chest(id, isim, renk, can, alet, etiket [, stack]); campfire/lamp(... , stack, ışıkYarıçapı)
+door(628,     "door",         { 0.55, 0.38, 0.2 },  40, "axe", "door", 16)
+chest(728,    "chest",        { 0.6, 0.4, 0.15 },   50, "axe", "chst", 16)
+campfire(828, "campfire",     { 0.9, 0.5, 0.15 },   20, "shovel", "camp", 16, 170)
+bed(928,      "bed",          { 0.75, 0.3, 0.3 },   30, "axe", "bed", 4)   -- sağ tık: yeniden doğma noktası; gece uyuyunca sabah olur
+-- göl: suya sağ tık = su iç, elinde kova varsa su doldurur. Geçilemez, kırılamaz.
+block { id = 90001, name = "lake", layer = "elevation", color = { 0.2, 0.4, 0.8 }, solid = true }
+lamp(127,     "electriclamp", { 1.0, 0.95, 0.6 },   30, "pickaxe", "lamp", 8, 230)
+lamp(327,     "lantern",      { 0.95, 0.75, 0.3 },  20, "pickaxe", "lntr", 4, 150)
+lamp(427,     "streetlamp",   { 0.8, 0.8, 0.5 },    40, "pickaxe", "stlp", 4, 280)
+
+-- YENİDEN DOĞMA: regrow(blok, saniye)   kırılınca o kadar sonra aynı yerde tekrar çıkar
+regrow("tree", 600)
+
+-- MADEN DAMARLARI: vein(id, isim, renk, can, alet, düşen, kademe, enAz, enÇok, etiket)
+-- kademe: 1 taş alet, 2 demir, 3 çelik, 4 titanyum. Yetersiz/yanlış alet hiç hasar vermez.
+vein( 218, "coal_vein",      { 0.15, 0.15, 0.17 }, 60,  "pickaxe", "coal",         1, 2, 3, "KOM")
+vein( 318, "iron_vein",      { 0.62, 0.45, 0.38 }, 80,  "pickaxe", "rawiron",      1, 1, 2, "DMR")
+vein( 418, "copper_vein",    { 0.80, 0.45, 0.20 }, 80,  "pickaxe", "rawcopper",    1, 1, 2, "BKR")
+vein( 518, "zinc_vein",      { 0.60, 0.68, 0.75 }, 80,  "pickaxe", "rawzinc",      1, 1, 2, "CNK")
+vein( 618, "sulfur_vein",    { 0.85, 0.80, 0.20 }, 70,  "pickaxe", "sulfur",       1, 1, 2, "KKT")
+vein( 718, "lead_vein",      { 0.35, 0.38, 0.50 }, 90,  "pickaxe", "lead",         1, 1, 2, "KRG")
+vein( 818, "gold_vein",      { 0.95, 0.80, 0.15 }, 110, "pickaxe", "rawgold",      2, 1, 1, "ALT")
+vein( 918, "aluminium_vein", { 0.78, 0.82, 0.86 }, 110, "pickaxe", "rawaluminium", 2, 1, 2, "ALM")
+vein(1018, "titanium_vein",  { 0.55, 0.60, 0.70 }, 160, "pickaxe", "rawtitanium",  3, 1, 1, "TTN")
+vein(1118, "oil_seep",       { 0.08, 0.08, 0.10 }, 70,  "shovel",  "oil",          1, 1, 2, "PTR")
+
+-- DAĞILIM: veinspawn(damar, enAzMesafe, enÇokMesafe, küme, enAzBoyut, enÇokBoyut)  (mesafe: doğma noktasından hücre)
+regrow("coal_vein", 900)
+regrow("iron_vein", 900)
+regrow("copper_vein", 900)
+regrow("zinc_vein", 900)
+regrow("sulfur_vein", 900)
+regrow("lead_vein", 900)
+regrow("gold_vein", 1500)
+regrow("aluminium_vein", 1500)
+regrow("titanium_vein", 1800)
+regrow("oil_seep", 1200)
+veinspawn("coal_vein",      6, 60, 30, 3, 6)
+veinspawn("iron_vein",     10, 60, 22, 3, 6)
+veinspawn("copper_vein",   15, 60, 14, 3, 5)
+veinspawn("zinc_vein",     15, 60, 12, 3, 5)
+veinspawn("sulfur_vein",   18, 60, 12, 3, 5)
+veinspawn("lead_vein",     18, 60, 12, 3, 5)
+veinspawn("gold_vein",     28, 70, 10, 2, 4)
+veinspawn("aluminium_vein",28, 70, 10, 2, 4)
+veinspawn("titanium_vein", 38, 90,  8, 2, 3)
+veinspawn("oil_seep",      32, 90,  6, 2, 4)
+
 -- ---- başlangıç eşyaları (slot 1'den başlayarak) ------------------------------------
-kit("stone_pickaxe")
-kit("stone_axe")
-kit("stone_sword")
-kit("stone_shovel")
-kit("stone_wall", 16)
-kit("wood", 32)
+kit("titanium_pickaxe")
+kit("titanium_axe")
+kit("titanium_sword")
+kit("titanium_shovel")
+kit("iron_wall", 16)
+kit("lantern", 4)
+kit("campfire", 4)
 
 -- ====================================================================================
 -- TARİFLER
@@ -281,6 +336,7 @@ recipe("wire",         "crafttable", "copper 1",             2, 1.5)
 recipe("circuitboard", "crafttable", "copper 2, plastic 1",  1, 3)
 recipe("battery",      "crafttable", "copper 2, zinc 1",     1, 3)
 recipe("sugar",        "crafttable", "sugarcane 1",          2, 1.5)
+recipe("brass",        "crafttable", "copper 1, zinc 1",     1, 3)   -- iki giriş gerektirdiği için furnace'ta değil
 recipe("cloth",        "crafttable", "wool 2",               1, 2)
 recipe("powercable",   "crafttable", "wire 2, rubber 1",     4, 2)
 
@@ -326,6 +382,7 @@ recipe("iron_wall",   "crafttable", "iron 3",   1, 2)
 recipe("steel_wall",  "crafttable", "steel 3",  1, 3)
 recipe("glass_block", "crafttable", "glass 2",  1, 2)
 recipe("door",        "crafttable", "wood 3, screws 2", 1, 2)
+recipe("bed",         "crafttable", "wood 4, cloth 3", 1, 3)
 recipe("chest",       "crafttable", "wood 6, screws 2", 1, 3)
 recipe("lock",        "crafttable", "iron 2, screws 2", 1, 2)
 recipe("campfire",    "crafttable", "wood 4, stone 3",  1, 2)
@@ -347,7 +404,7 @@ recipe("attachmentbench",     "crafttable", "steel 5, aluminium 3, circuitboard 
 recipe("electronicsbench",    "crafttable", "steel 6, copper 4, circuitboard 2",    1, 6)
 recipe("tailoringtable",      "crafttable", "wood 5, cloth 4, screws 3",  1, 5)
 
--- ---- Furnace: maden eritme (kömür tarifte) ----------------------------------------------
+-- ---- Furnace: eritme. Tarif = tek giriş + kömür; furnace'ın KENDİ giriş / yakıt / çıkış slotlarında pişer ----
 recipe("iron",      "furnace", "rawiron 1, coal 1",       1, 4)
 recipe("copper",    "furnace", "rawcopper 1, coal 1",     1, 4)
 recipe("zinc",      "furnace", "rawzinc 1, coal 1",       1, 4)
@@ -355,8 +412,7 @@ recipe("gold",      "furnace", "rawgold 1, coal 1",       1, 5)
 recipe("aluminium", "furnace", "rawaluminium 1, coal 1",  1, 5)
 recipe("titanium",  "furnace", "rawtitanium 1, coal 2",   1, 8)
 recipe("steel",     "furnace", "iron 1, coal 1",          1, 8)
-recipe("brass",     "furnace", "copper 1, zinc 1",        1, 4)
-recipe("glass",     "furnace", "sand 1",                  1, 3)
+recipe("glass",     "furnace", "sand 1, coal 1",          1, 3)
 
 -- ---- Cooking Stove: yemek -----------------------------------------------------------------
 recipe("cookedmeat",  "cookingstove", "rawmeat 1",                  1, 3)
