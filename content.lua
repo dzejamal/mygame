@@ -48,7 +48,7 @@ local food, medical = R.food, R.medical
 local electronic, attachment, light, misc = R.electronic, R.attachment, R.light, R.misc
 local recipe, vein, veinspawn = R.recipe, R.vein, R.veinspawn
 local door, chest, campfire, lamp, crop = R.door, R.chest, R.campfire, R.lamp, R.crop
-local bed, regrow, block = R.bed, R.regrow, R.block
+local bed, regrow, block, processor = R.bed, R.regrow, R.block, R.processor
 
 -- ---- 01 doğrudan kaynaklar ---------------------------------------------------------
 directresource(101,  "wood",    { 0.35, 0.2, 0.08 },  "wood")
@@ -205,6 +205,13 @@ station(721, "attachmentbench",    "Attachment Bench",   { 0.25, 0.45, 0.55 },  
 station(821, "electronicsbench",   "Electronics Bench",  { 0.2, 0.55, 0.35 },    80, "pickaxe", "elec")
 station(921, "tailoringtable",     "Tailoring Table",    { 0.7, 0.35, 0.6 },     40, "axe",     "tlr")
 
+-- İŞLEM İSTASYONLARI: kendi slotları vardır (giriş / yakıt / çıkış), sen uzaktayken de çalışır.
+-- processor(istasyon, yakıtEşyası)  yakıt yazmazsan yakıt gerekmez.
+-- Tarif kuralı: giriş tek eşya (istediğin sayıda) + istasyonun yakıtı kadar yakıt.
+processor("furnace", "coal")
+processor("cookingstove", "wood")
+processor("fermentationbarrel")
+
 -- ---- 22 zırh setleri (giyme sistemi sonra; canBonusu = maksimum can artışı) -------------
 armor(122, "cloth_armor",    10, { 0.85, 0.85, 0.9 },  "cltA")
 armor(222, "leather_armor",  25, { 0.6, 0.4, 0.25 },   "lthA")
@@ -218,8 +225,10 @@ food(223, "bakedpotato",  15, { 0.8, 0.65, 0.3 },    "bpot")
 food(323, "stew",         40, { 0.7, 0.4, 0.2 },     "stew")
 food(423, "bread",        20, { 0.85, 0.7, 0.4 },    "brd")
 food(523, "cookedfish",   20, { 0.75, 0.55, 0.4 },   "cfsh")
+food(623, "carrotsoup",   30, { 0.9, 0.55, 0.2 },    "csup")
 medical(124, "bandage",   15, { 0.95, 0.95, 0.95 },  "band")
 medical(224, "medkit",    50, { 0.9, 0.2, 0.2 },     "mdkt", 8)
+medical(324, "herbaltonic", 35, { 0.4, 0.7, 0.4 },   "tonc")
 
 -- ---- 25 elektronik, 26 eklenti, 27 ışık, 28 çeşitli -----------------------------------
 electronic(125, "generator",  { 0.35, 0.4, 0.35 }, "gen", 1)
@@ -265,6 +274,8 @@ chest(728,    "chest",        { 0.6, 0.4, 0.15 },   50, "axe", "chst", 16)
 campfire(828, "campfire",     { 0.9, 0.5, 0.15 },   20, "shovel", "camp", 16, 170)
 bed(928,      "bed",          { 0.75, 0.3, 0.3 },   30, "axe", "bed", 4)   -- sağ tık: yeniden doğma noktası; gece uyuyunca sabah olur
 -- göl: suya sağ tık = su iç, elinde kova varsa su doldurur. Geçilemez, kırılamaz.
+-- mezar: oyuncu ölünce eşyaları burada kalır. Kırılamaz, üstünden geçilir. Sahibi sol tıklayınca eşyalar aynı slotlara döner.
+block { id = 90002, name = "grave", layer = "elevation", color = { 0.5, 0.5, 0.55 }, solid = false }
 block { id = 90001, name = "lake", layer = "elevation", color = { 0.2, 0.4, 0.8 }, solid = true }
 lamp(127,     "electriclamp", { 1.0, 0.95, 0.6 },   30, "pickaxe", "lamp", 8, 230)
 lamp(327,     "lantern",      { 0.95, 0.75, 0.3 },  20, "pickaxe", "lntr", 4, 150)
@@ -285,6 +296,8 @@ vein( 818, "gold_vein",      { 0.95, 0.80, 0.15 }, 110, "pickaxe", "rawgold",   
 vein( 918, "aluminium_vein", { 0.78, 0.82, 0.86 }, 110, "pickaxe", "rawaluminium", 2, 1, 2, "ALM")
 vein(1018, "titanium_vein",  { 0.55, 0.60, 0.70 }, 160, "pickaxe", "rawtitanium",  3, 1, 1, "TTN")
 vein(1118, "oil_seep",       { 0.08, 0.08, 0.10 }, 70,  "shovel",  "oil",          1, 1, 2, "PTR")
+vein(1218, "rock",           { 0.58, 0.58, 0.6 },  40,  "pickaxe", "stone",        1, 2, 3, "rock")
+vein(1318, "bush",           { 0.25, 0.5, 0.2 },   15,  "axe",     "fiber",        1, 2, 3, "bush")
 
 -- DAĞILIM: veinspawn(damar, enAzMesafe, enÇokMesafe, küme, enAzBoyut, enÇokBoyut)  (mesafe: doğma noktasından hücre)
 regrow("coal_vein", 900)
@@ -297,6 +310,8 @@ regrow("gold_vein", 1500)
 regrow("aluminium_vein", 1500)
 regrow("titanium_vein", 1800)
 regrow("oil_seep", 1200)
+regrow("rock", 600)
+regrow("bush", 300)
 veinspawn("coal_vein",      6, 60, 30, 3, 6)
 veinspawn("iron_vein",     10, 60, 22, 3, 6)
 veinspawn("copper_vein",   15, 60, 14, 3, 5)
@@ -307,15 +322,15 @@ veinspawn("gold_vein",     28, 70, 10, 2, 4)
 veinspawn("aluminium_vein",28, 70, 10, 2, 4)
 veinspawn("titanium_vein", 38, 90,  8, 2, 3)
 veinspawn("oil_seep",      32, 90,  6, 2, 4)
+veinspawn("rock",           3, 90, 45, 2, 4)
+veinspawn("bush",           3, 90, 55, 2, 5)
 
 -- ---- başlangıç eşyaları (slot 1'den başlayarak) ------------------------------------
-kit("titanium_pickaxe")
-kit("titanium_axe")
-kit("titanium_sword")
-kit("titanium_shovel")
-kit("iron_wall", 16)
-kit("lantern", 4)
-kit("campfire", 4)
+kit("stone_pickaxe")
+kit("stone_axe")
+kit("stone_sword")
+kit("stone_shovel")
+kit("stone_wall", 16)
 
 -- ====================================================================================
 -- TARİFLER
@@ -414,15 +429,17 @@ recipe("titanium",  "furnace", "rawtitanium 1, coal 2",   1, 8)
 recipe("steel",     "furnace", "iron 1, coal 1",          1, 8)
 recipe("glass",     "furnace", "sand 1, coal 1",          1, 3)
 
--- ---- Cooking Stove: yemek -----------------------------------------------------------------
-recipe("cookedmeat",  "cookingstove", "rawmeat 1",                  1, 3)
-recipe("cookedfish",  "cookingstove", "rawfish 1",                  1, 3)
-recipe("bakedpotato", "cookingstove", "potato 1",                   1, 3)
-recipe("bread",       "cookingstove", "wheat 3",                    1, 4)
-recipe("stew",        "cookingstove", "rawmeat 1, carrot 1, water 1", 1, 5)
+-- ---- Cooking Stove: yemek. Yakıt = odun (wood). Tek giriş eşyası, sayısı istediğin kadar ----------------
+recipe("cookedmeat",    "cookingstove", "rawmeat 1, wood 1",     1, 6)
+recipe("cookedfish",    "cookingstove", "rawfish 1, wood 1",     1, 6)
+recipe("bakedpotato",   "cookingstove", "potato 1, wood 1",      1, 5)
+recipe("bread",         "cookingstove", "wheat 3, wood 1",       1, 8)
+recipe("carrotsoup",    "cookingstove", "carrot 3, wood 1",      1, 10)
+recipe("stew",          "cookingstove", "cookedmeat 2, wood 2",  1, 12)   -- et güveç: önce eti pişir
 
--- ---- Fermentation Barrel ------------------------------------------------------------------
-recipe("alcohol", "fermentationbarrel", "sugar 2, water 1", 1, 6)
+-- ---- Fermentation Barrel: yakıt gerekmez, yavaş çalışır ---------------------------------------------
+recipe("alcohol",    "fermentationbarrel", "sugar 2",     1, 20)
+recipe("herbaltonic", "fermentationbarrel", "herbs 3",    1, 25)
 
 -- ---- Gunsmith Table: silahlar ---------------------------------------------------------------
 recipe("wood_bow",       "gunsmithtable", "wood 5, fiber 4",                            1, 4)

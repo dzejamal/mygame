@@ -58,7 +58,7 @@ end
 
 -- furnace menüsü: craft listesi yerine furnace'ın slotları; envanter de yanında açık durur
 local function furnaceMode()
-    return ui.station == "furnace" and ui.cell ~= nil
+    return ui.station ~= nil and registry.processors[ui.station] ~= nil and ui.cell ~= nil
 end
 ui.furnaceMode = furnaceMode
 
@@ -348,7 +348,7 @@ local function drawHealth()
         love.graphics.setColor(0.6, 0, 0, 0.35)
         love.graphics.rectangle("fill", 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
         love.graphics.setColor(1, 1, 1)
-        love.graphics.printf("You died - respawning...", 0, love.graphics.getHeight() / 2 - 8,
+        love.graphics.printf("You died - respawning...\nYour items are in a grave where you died (left click it to get them back).", 0, love.graphics.getHeight() / 2 - 16,
             love.graphics.getWidth(), "center")
     end
 end
@@ -493,11 +493,15 @@ end
 local BOX = 64
 local function furnaceBoxes()
     local px, py = craftRect()
-    return {
+    local proc = registry.processors[ui.station or ""]
+    local boxes = {
         input = { px + 30, py + 56, BOX, BOX },
-        fuel = { px + 30, py + 160, BOX, BOX },
         output = { px + 326, py + 108, BOX, BOX },
     }
+    if proc and proc.fuel then
+        boxes.fuel = { px + 30, py + 160, BOX, BOX }
+    end
+    return boxes
 end
 
 -- açık furnace'ın ekrandaki durumu (host: doğrudan, client: hostun yolladığı)
@@ -632,20 +636,25 @@ end
 local function drawFurnacePanel()
     local px, py, pw, ph = craftRect()
     local f = furnaceData()
+    local st = ui.station
+    local proc = registry.processors[st]
+    local rules = registry.processing[st] or {}
     love.graphics.setColor(0, 0, 0, 0.55)
     love.graphics.rectangle("fill", px, py, pw, ph)
     love.graphics.setColor(1, 1, 1)
-    love.graphics.print("Furnace", px + 8, py + 8)
+    love.graphics.print(registry.stations[st].title, px + 8, py + 8)
     love.graphics.setColor(1, 1, 1, 0.35)
     love.graphics.print("E / ESC: close", px + pw - 100, py + 8)
 
     local boxes = furnaceBoxes()
     drawBox(boxes.input, "Input", f.input)
-    drawBox(boxes.fuel, "Fuel (coal)", f.fuel)
+    if boxes.fuel then
+        drawBox(boxes.fuel, "Fuel (" .. prettyName(proc.fuel) .. ")", f.fuel)
+    end
     drawBox(boxes.output, "Output", f.output)
 
     -- ilerleme çubuğu ve durum
-    local rule = f.input.item and registry.smelting[f.input.item]
+    local rule = f.input.item and rules[f.input.item]
     local bx, by, bw = px + 120, py + 116, 190
     love.graphics.setColor(0, 0, 0, 0.6)
     love.graphics.rectangle("fill", bx, by, bw, 14)
@@ -654,32 +663,34 @@ local function drawFurnacePanel()
     love.graphics.setColor(1, 1, 1, 0.6)
     love.graphics.rectangle("line", bx, by, bw, 14)
 
-    local status, color = "Put ore in the Input slot", { 1, 1, 1, 0.6 }
+    local status, color = "Put something in the Input slot", { 1, 1, 1, 0.6 }
     if rule then
-        status = prettyName(f.input.item) .. " -> " .. prettyName(rule.output)
+        status = rule.inCount .. "x " .. prettyName(f.input.item) .. " -> " .. rule.yield .. "x " .. prettyName(rule.output)
         color = { 1, 1, 1, 0.9 }
-        if f.fuel.item ~= "coal" or f.fuel.count < rule.coal then
-            status, color = "Needs " .. rule.coal .. " coal per piece", { 1, 0.45, 0.45 }
+        if (f.input.count or 0) < rule.inCount then
+            status, color = "Needs " .. rule.inCount .. " " .. prettyName(f.input.item), { 1, 0.45, 0.45 }
+        elseif proc.fuel and (f.fuel.item ~= proc.fuel or f.fuel.count < rule.fuel) then
+            status, color = "Needs " .. rule.fuel .. " " .. prettyName(proc.fuel) .. " per batch", { 1, 0.45, 0.45 }
         elseif f.output.item and (f.output.item ~= rule.output or f.output.count + rule.yield > items.list[rule.output].stack) then
             status, color = "Output is full: take it out", { 1, 0.45, 0.45 }
         end
     elseif f.input.item then
-        status, color = "Cannot smelt this", { 1, 0.45, 0.45 }
+        status, color = "Cannot process this", { 1, 0.45, 0.45 }
     end
     love.graphics.setColor(color)
     love.graphics.printf(status, bx - 10, by - 24, bw + 20, "center")
 
-    -- yardım ve eritilebilenler
-    local names = {}
-    for input in pairs(registry.smelting) do
-        names[#names + 1] = input
+    -- yardım ve işlenebilenler
+    local lines = {}
+    for input, rl in pairs(rules) do
+        lines[#lines + 1] = rl.inCount .. " " .. input .. " -> " .. rl.output
     end
-    table.sort(names)
+    table.sort(lines)
     love.graphics.setColor(1, 1, 1, 0.55)
     love.graphics.printf("Click an item in your inventory: put it in (right click: just 1).\n"
         .. "Click Input / Fuel / Output: take everything out.\n"
-        .. "The furnace keeps smelting while you are away, and anyone can take from it.\n\n"
-        .. "Smeltable: " .. table.concat(names, ", "), px + 8, py + 236, pw - 16, "left")
+        .. "It keeps working while you are away, and anyone can take from it.\n\n"
+        .. "Recipes: " .. table.concat(lines, ",  "), px + 8, py + 236, pw - 16, "left")
 end
 
 -- yakında istasyon varsa ve menü kapalıysa küçük ipucu
@@ -695,8 +706,14 @@ local function drawStationHint()
     end
 end
 
+ui.info = nil      -- sağ üst köşe bilgisi (ping / oyuncu sayısı), main.lua yazar
+
 function ui.draw()
     drawHealth()
+    if ui.info and ui.info ~= "" then
+        love.graphics.setColor(1, 1, 1, 0.6)
+        love.graphics.printf(ui.info, 0, 6, love.graphics.getWidth() - 10, "right")
+    end
     drawJobHud()
     local mx, my = -1, -1
     if love.mouse then

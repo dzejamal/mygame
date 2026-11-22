@@ -10,6 +10,10 @@ local registry = require "registry"
 game.speed = 200
 game.players = {}
 game.keys = {}
+game.keysAt = {}          -- [oyuncu] = tuş mesajının geldiği an (netClock). Çok eskiyse hareket durur (paket kaybı güvenliği)
+game.netClock = 0
+game.keyTimeout = 0.6
+game.myKeys = nil         -- client: kendi tuşlarım (tahmin için)
 game.online = {}
 game.me = nil
 
@@ -262,8 +266,13 @@ function game.update(dt)
     game.updateFurnaces(dt)
     game.survivalUpdate(dt)
     game.updateShots(dt)
+    game.netClock = game.netClock + dt
     for name, p in pairs(game.players) do
         local k = game.keys[name]
+        local at = game.keysAt[name]
+        if at and game.netClock - at > game.keyTimeout then
+            k = nil                  -- tuş mesajları kesildi: son tuş basılı kalmasın
+        end
         if k and not game.isDead(name) and not game.sleeping[name] then
             local dx = (k.d - k.a) * game.speed * dt
             local dy = (k.s - k.w) * game.speed * dt
@@ -281,7 +290,7 @@ function game.update(dt)
         game.cooldowns[name] = left > dt and left - dt or nil
     end
     for name, m in pairs(game.mining) do
-        if not game.attack(name) and not game.shoot(name, m.r, m.c) and not game.harvest(name, m) and not m.done then
+        if not game.attack(name) and not game.shoot(name, m.r, m.c) and not game.harvest(name, m) and not game.claimGrave(name, m) and not m.done then
             game.mine(name, m.r, m.c, dt)
         end
     end
@@ -356,7 +365,7 @@ function game.mine(name, r, c, dt)
         if game.onChange then
             game.onChange(layer, r, c, 0)
         end
-        if block.station == "furnace" and layer == "elevation" then
+        if block.station and registry.processors[block.station] and layer == "elevation" then
             game.spillFurnace(r, c)
         end
         if block.chest and layer == "elevation" then
@@ -374,6 +383,9 @@ function game.mine(name, r, c, dt)
             game.spawnDrop(block.drop, count,
                 (c - 0.5) * world.size + (math.random() - 0.5) * jitter,
                 (r - 0.5) * world.size + (math.random() - 0.5) * jitter)
+        end
+        if game.onBlockBroken then
+            game.onBlockBroken(block, r, c)
         end
     elseif game.onDamage then
         local after = world.getDamage(layer, r, c)
@@ -720,7 +732,7 @@ function game.startCraft(name, output, stationName)
     for _, st in ipairs(r.stations) do
         allowed = allowed or st == stationName
     end
-    if not allowed or stationName == "furnace" then      -- furnace'ta eritme kendi slotlarında olur (aşağıda)
+    if not allowed or registry.processors[stationName] then      -- furnace / stove / barrel kendi slotlarında işler (aşağıda)
         return false
     end
     if stationName ~= "hand" and game.nearestStation(p, stationName) == nil then
@@ -815,7 +827,7 @@ function game.jobProgress()
 end
 
 -- ---------------------------------------------------------------- FURNACE
--- Furnace bir blok envanteridir: giriş (input), yakıt (fuel = coal) ve çıkış (output) slotları vardır.
+-- Furnace, Cooking Stove ve Fermentation Barrel blok envanteridir: giriş (input), yakıt (fuel; barrel'da yok) ve çıkış (output) slotları vardır.
 -- Oyuncu uzaklaşsa da host'ta pişmeye devam eder; kim açarsa içini görür ve her slottan alabilir.
 -- Ne piştiği registry.smelting'den gelir (content.lua'daki "furnace" tarifleri).
 -- Slotlar 64'lük yığın tutar. Blok kırılırsa içindekiler yere düşer. Save'e yazılır.
@@ -859,7 +871,8 @@ end
 -- ekranda gösterilecek durum: { r, c, input = {item, count}, fuel, output, progress (0-1) }
 function game.furnaceSnapshot(r, c)
     local f = game.furnaces[fkey(r, c)] or newFurnace()
-    local rule = f.input.item and registry.smelting[f.input.item]
+    local st = game.stationAtCell(r, c)
+    local rule = f.input.item and st and registry.processing[st] and registry.processing[st][f.input.item]
     local fraction = 0
     if rule and rule.time > 0 then
         fraction = math.min(1, f.progress / rule.time)
@@ -876,7 +889,7 @@ end
 local function canUseFurnace(name, r, c)
     local p = game.players[name]
     return p ~= nil and game.online[name] and not game.isDead(name)
-        and game.stationAtCell(r, c) == "furnace" and game.nearCell(p, r, c)
+        and registry.processors[game.stationAtCell(r, c) or ""] ~= nil and game.nearCell(p, r, c)
 end
 
 -- host: slotIndex'teki eşyayı furnace'a koy. Kömür yakıt slotuna, eritilebilen eşya giriş slotuna gider.
@@ -890,10 +903,12 @@ function game.furnacePut(name, r, c, slotIndex, amount)
     if s == nil or s.item == nil then
         return false
     end
+    local st = game.stationAtCell(r, c)
+    local proc = registry.processors[st]
     local part
-    if s.item == "coal" then
+    if proc.fuel and s.item == proc.fuel then
         part = "fuel"
-    elseif registry.smelting[s.item] then
+    elseif registry.processing[st] and registry.processing[st][s.item] then
         part = "input"
     else
         return false
@@ -993,22 +1008,27 @@ end
 -- host: her karede çağrılır. Pişirir, izleyicilere durumu gönderir.
 function game.updateFurnaces(dt)
     for key, f in pairs(game.furnaces) do
-        local rule = f.input.item and registry.smelting[f.input.item]
-        if rule and (f.input.count or 0) > 0 then
-            local fuelOk = f.fuel.item == "coal" and (f.fuel.count or 0) >= rule.coal
+        local r, c = key:match("^(%d+),(%d+)$")
+        local st = game.stationAtCell(tonumber(r), tonumber(c))
+        local proc = st and registry.processors[st]
+        local rule = proc and f.input.item and registry.processing[st][f.input.item]
+        if rule and (f.input.count or 0) >= rule.inCount then
+            local fuelOk = proc.fuel == nil or (f.fuel.item == proc.fuel and (f.fuel.count or 0) >= rule.fuel)
             local outOk = f.output.item == nil
                 or (f.output.item == rule.output and (f.output.count or 0) + rule.yield <= items.list[rule.output].stack)
             if fuelOk and outOk then
                 f.progress = f.progress + dt
                 if f.progress >= rule.time then
                     f.progress = f.progress - rule.time
-                    f.input.count = f.input.count - 1
+                    f.input.count = f.input.count - rule.inCount
                     if f.input.count <= 0 then
                         f.input.item, f.input.count, f.progress = nil, 0, 0
                     end
-                    f.fuel.count = f.fuel.count - rule.coal
-                    if f.fuel.count <= 0 then
-                        f.fuel.item, f.fuel.count = nil, 0
+                    if proc.fuel then
+                        f.fuel.count = f.fuel.count - rule.fuel
+                        if f.fuel.count <= 0 then
+                            f.fuel.item, f.fuel.count = nil, 0
+                        end
                     end
                     f.output.item = rule.output
                     f.output.count = (f.output.count or 0) + rule.yield
@@ -1069,7 +1089,9 @@ function game.importFurnaces(list)
         return
     end
     for _, d in ipairs(list) do
-        if type(d.r) == "number" and type(d.c) == "number" and game.stationAtCell(d.r, d.c) == "furnace" then
+        local st = type(d.r) == "number" and type(d.c) == "number" and game.stationAtCell(d.r, d.c) or nil
+        local proc = st and registry.processors[st]
+        if proc then
             local f = newFurnace()
             for _, part in ipairs(PARTS) do
                 local slot = d[part]
@@ -1079,10 +1101,10 @@ function game.importFurnaces(list)
                 end
             end
             -- yalnızca doğru türde eşya kalsın
-            if f.input.item and not registry.smelting[f.input.item] then
+            if f.input.item and not (registry.processing[st] and registry.processing[st][f.input.item]) then
                 f.input.item, f.input.count = nil, 0
             end
-            if f.fuel.item and f.fuel.item ~= "coal" then
+            if f.fuel.item and f.fuel.item ~= proc.fuel then
                 f.fuel.item, f.fuel.count = nil, 0
             end
             if type(d.progress) == "number" and d.progress >= 0 and f.input.item then
@@ -1160,6 +1182,9 @@ function game.ensurePlayer(name)
 
     if p.selected == nil or p.selected < 1 or p.selected > game.hotbarSize then
         p.selected = 1
+    end
+    if not isNew then
+        game.unstick(name)       -- çevrimdışıyken üstüne blok konduysa duvarda kalma
     end
 
     -- can: bu oturumda zaten varsa dokunma, yoksa kayıttan (ya da dolu) başlat

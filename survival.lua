@@ -21,6 +21,19 @@ game.zombieCap = 30
 game.zombieBurn = 20          -- gündüz zombiler saniyede bu kadar hasar yer (yanar)
 game.zombieDrops = { "bone", "leather", "cloth" }
 
+-- HAYVANLAR: zombilerle aynı listede (game.zombies) yaşar, z.kind ile ayrılır; zararsızdır, vurulunca kaçar.
+-- loot = { {eşya, enAz, enÇok}, ... }. Gündüz çimenlik yerlerde doğar.
+game.animalKinds = {
+    chicken = { hp = 15, speed = 45, flee = 130, loot = { { "rawmeat", 1, 1 }, { "feather", 1, 3 } }, color = { 0.95, 0.95, 0.9 }, size = 18 },
+    sheep   = { hp = 30, speed = 32, flee = 105, loot = { { "rawmeat", 1, 2 }, { "wool", 1, 3 } },    color = { 0.9, 0.88, 0.82 }, size = 26 },
+    pig     = { hp = 40, speed = 36, flee = 115, loot = { { "rawmeat", 2, 3 }, { "leather", 0, 1 } }, color = { 0.95, 0.65, 0.65 }, size = 24 },
+}
+game.animalKindList = { "chicken", "sheep", "pig", "chicken", "sheep" }
+game.animalsPerPlayer = 4
+game.animalCap = 16
+game.fishTime = 3               -- olta atma bekleme (sn)
+game.fishCd = {}
+
 game.foodSeconds = 700        -- tok -> aç kaç saniyede (100 puan)
 game.waterSeconds = 500       -- tok -> susuz kaç saniyede
 game.starveDamage = 1         -- aç ya da susuzken saniyede hasar
@@ -79,6 +92,7 @@ game.zombies = {}          -- [id] = { id, x, y, hp, dir, turn, hitCd }  (x, y s
 local nextZombie = 1
 local spawnTimer = 0
 local zombieTimer = 0
+local animalTimer = 0
 game.onZombies = nil       -- function(): hepsini yay (main.lua ağa bağlar)
 game.onShot = nil          -- function(x1, y1, x2, y2)
 
@@ -123,10 +137,52 @@ end
 
 local function zombieCount()
     local n = 0
-    for _ in pairs(game.zombies) do
-        n = n + 1
+    for _, z in pairs(game.zombies) do
+        if z.kind == nil then
+            n = n + 1
+        end
     end
     return n
+end
+
+local function animalCount()
+    local n = 0
+    for _, z in pairs(game.zombies) do
+        if z.kind ~= nil then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function game.spawnAnimal(x, y, kind)
+    local k = game.animalKinds[kind]
+    local z = { id = nextZombie, x = x, y = y, hp = k.hp, dir = math.random() * 6.283, turn = 1 + math.random() * 3,
+                hitCd = 0, kind = kind, fleeT = 0 }
+    nextZombie = nextZombie + 1
+    game.zombies[z.id] = z
+    return z
+end
+
+local function trySpawnAnimal()
+    local list = alivePlayers()
+    if #list == 0 or animalCount() >= math.min(game.animalCap, #list * game.animalsPerPlayer) then
+        return
+    end
+    local p = game.players[list[math.random(1, #list)]]
+    for _ = 1, 12 do
+        local angle = math.random() * 6.283
+        local dist = 300 + math.random() * 300
+        local x, y = p.x + math.cos(angle) * dist, p.y + math.sin(angle) * dist
+        if x > 0 and y > 0 and x < world.cols * world.size - 32 and y < world.rows * world.size - 32 and boxFree(x, y) then
+            local r, c = math.floor((y + 16) / world.size) + 1, math.floor((x + 16) / world.size) + 1
+            local ground = world.layers.ground[r][c]
+            if ground == blocks.byName["grass"].id then
+                game.spawnAnimal(x, y, game.animalKindList[math.random(1, #game.animalKindList)])
+                return
+            end
+        end
+    end
 end
 
 local function trySpawn()
@@ -162,6 +218,18 @@ end
 
 function game.killZombie(z, loot)
     game.zombies[z.id] = nil
+    local animal = z.kind and game.animalKinds[z.kind]
+    if animal then
+        if loot then
+            for _, entry in ipairs(animal.loot) do
+                local n = math.random(entry[2], entry[3])
+                if n > 0 then
+                    game.spawnDrop(entry[1], n, z.x + 16 + (math.random() - 0.5) * 10, z.y + 16 + (math.random() - 0.5) * 10)
+                end
+            end
+        end
+        return
+    end
     if loot then
         game.spawnDrop(game.zombieDrops[math.random(1, #game.zombieDrops)], math.random(1, 2), z.x + 16, z.y + 16)
         if math.random() < 0.15 then
@@ -172,6 +240,9 @@ end
 
 function game.damageZombie(z, amount)
     z.hp = z.hp - amount
+    if z.kind then
+        z.fleeT = 4
+    end
     if z.hp <= 0 then
         game.killZombie(z, true)
         return true
@@ -196,6 +267,45 @@ local function updateZombies(dt)
     local players = alivePlayers()
     for id, z in pairs(game.zombies) do
         z.hitCd = math.max(0, z.hitCd - dt)
+        local animal = z.kind and game.animalKinds[z.kind]
+        if animal then
+            -- hayvan: dolaşır; vurulunca en yakın oyuncudan kaçar
+            local vx, vy
+            z.fleeT = math.max(0, (z.fleeT or 0) - dt)
+            if z.fleeT > 0 then
+                local near, nd = nil, math.huge
+                for _, name in ipairs(players) do
+                    local q = game.players[name]
+                    local d = (q.x - z.x) ^ 2 + (q.y - z.y) ^ 2
+                    if d < nd then
+                        near, nd = q, d
+                    end
+                end
+                if near then
+                    local dx, dy = z.x - near.x, z.y - near.y
+                    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+                    vx, vy = dx / len * animal.flee, dy / len * animal.flee
+                end
+            end
+            if vx == nil then
+                z.turn = z.turn - dt
+                if z.turn <= 0 then
+                    z.turn = 1.5 + math.random() * 4
+                    z.dir = math.random() * 6.283
+                    z.idle = math.random() < 0.4
+                end
+                if z.idle then
+                    vx, vy = 0, 0
+                else
+                    vx, vy = math.cos(z.dir) * animal.speed, math.sin(z.dir) * animal.speed
+                end
+            end
+            if not moveZombie(z, vx * dt, vy * dt) and (vx ~= 0 or vy ~= 0) then
+                z.dir = math.random() * 6.283
+                z.turn = 0.5
+            end
+            goto continue
+        end
         -- gündüz yanar
         if not game.isNight() then
             z.hp = z.hp - game.zombieBurn * dt
@@ -247,7 +357,7 @@ end
 function game.zombiesText()
     local parts = {}
     for _, z in pairs(game.zombies) do
-        parts[#parts + 1] = string.format("%d:%d:%d:%d", z.id, math.floor(z.x), math.floor(z.y), math.ceil(z.hp))
+        parts[#parts + 1] = string.format("%d:%d:%d:%d:%s", z.id, math.floor(z.x), math.floor(z.y), math.ceil(z.hp), z.kind or "zombie")
     end
     return table.concat(parts, ",")
 end
@@ -255,12 +365,12 @@ end
 -- client: hosttan gelen zombi listesi (konumlar yumuşakça yaklaşır)
 function game.readZombiesText(text)
     local seen = {}
-    for idText, x, y, hp in string.gmatch(text, "(%d+):(%-?%d+):(%-?%d+):(%d+)") do
+    for idText, x, y, hp, kind in string.gmatch(text, "(%d+):(%-?%d+):(%-?%d+):(%d+):(%a+)") do
         local id = tonumber(idText)
         seen[id] = true
         local z = game.zombies[id]
         if z == nil then
-            z = { id = id, x = tonumber(x), y = tonumber(y) }
+            z = { id = id, x = tonumber(x), y = tonumber(y), kind = kind ~= "zombie" and kind or nil }
             game.zombies[id] = z
         end
         z.tx, z.ty, z.hp = tonumber(x), tonumber(y), tonumber(hp)
@@ -860,12 +970,220 @@ function game.wake(name)
     end
 end
 
+-- ================================================================ MEZAR
+-- Ölen oyuncunun bütün eşyaları (slotlarıyla) ve zırhı bir mezara girer. Sahibi mezara sol tıklayınca
+-- her eşya aynı slotuna geri döner (slot doluysa ilk boş slota; sığmayan yere düşer).
+game.graves = {}            -- ["r,c"] = { owner, slots = { [1..24] = { item, count, durability } }, armor }
+local graveBlock = blocks.byName["grave"]
+graveBlock.grave = true
+graveBlock.label = "RIP"
+
+local function gkey(r, c)
+    return r .. "," .. c
+end
+
+function game.graveAt(r, c)
+    return game.graves[gkey(r, c)]
+end
+
+-- ölüm hücresine ya da yakınındaki ilk boş (elevation boş) hücreye
+local function graveCell(p)
+    local r0, c0 = math.floor((p.y + 16) / world.size) + 1, math.floor((p.x + 16) / world.size) + 1
+    for radius = 0, 5 do
+        for dr = -radius, radius do
+            for dc = -radius, radius do
+                if math.max(math.abs(dr), math.abs(dc)) == radius then
+                    local r, c = r0 + dr, c0 + dc
+                    if world.inBounds(r, c) and world.layers.elevation[r][c] == 0 then
+                        return r, c
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function game.createGrave(name)
+    local p = game.players[name]
+    if p == nil then
+        return false
+    end
+    local slots, any = {}, false
+    for i = 1, game.slotCount do
+        local s = p.slots[i]
+        if s and s.item then
+            slots[i] = { item = s.item, count = s.count, durability = s.durability }
+            any = true
+        end
+    end
+    if p.armor then
+        any = true
+    end
+    if not any then
+        return false                       -- taşıyacak bir şey yok: mezar yok
+    end
+    local armor = p.armor
+    for i = 1, game.slotCount do
+        p.slots[i] = {}
+    end
+    p.armor = nil
+    local r, c = graveCell(p)
+    if r == nil then
+        -- yer yok: eşyalar yere düşer
+        for _, s in pairs(slots) do
+            game.spawnDrop(s.item, s.count, p.x + 16 + (math.random() - 0.5) * 20, p.y + 16 + (math.random() - 0.5) * 20)
+        end
+        if armor then
+            game.spawnDrop(armor, 1, p.x + 16, p.y + 16)
+        end
+    else
+        game.graves[gkey(r, c)] = { owner = name, slots = slots, armor = armor }
+        world.set("elevation", r, c, graveBlock.id)
+        if game.onChange then
+            game.onChange("elevation", r, c, graveBlock.id)
+        end
+    end
+    if game.onInventory then
+        game.onInventory(name)
+    end
+    game.syncVitalsFor(name)
+    return true
+end
+
+-- sol tık: mezarın sahibi eşyalarını geri alır. Mezar üstündeki tıklamayı her zaman tüketir (başkası bir şey yapamaz).
+function game.claimGrave(name, m)
+    local grave = game.graves[gkey(m.r, m.c)]
+    if grave == nil then
+        return false
+    end
+    if m.done then
+        return true
+    end
+    local p = game.players[name]
+    if p == nil or grave.owner ~= name or game.isDead(name) or not game.inReach(p, m.r, m.c) then
+        return true
+    end
+    local x, y = (m.c - 0.5) * world.size, (m.r - 0.5) * world.size
+    local leftovers = {}
+    for i = 1, game.slotCount do
+        local s = grave.slots[i]
+        if s then
+            if p.slots[i].item == nil then
+                p.slots[i] = { item = s.item, count = s.count, durability = s.durability }
+            else
+                leftovers[#leftovers + 1] = s
+            end
+        end
+    end
+    for _, s in ipairs(leftovers) do
+        -- eski slotu doluysa: aynı eşya yığınına, olmadı ilk boş slota; hiçbiri yoksa yere
+        local stack = items.list[s.item].stack
+        local left = s.count
+        if stack > 1 then
+            for i = 1, game.slotCount do
+                local t = p.slots[i]
+                if left > 0 and t.item == s.item and t.count < stack then
+                    local add = math.min(left, stack - t.count)
+                    t.count = t.count + add
+                    left = left - add
+                end
+            end
+        end
+        for i = 1, game.slotCount do
+            if left > 0 and p.slots[i].item == nil then
+                local add = math.min(left, stack)
+                p.slots[i] = { item = s.item, count = add, durability = s.durability }
+                left = left - add
+            end
+        end
+        while left > 0 do
+            local add = math.min(left, stack)
+            game.spawnDrop(s.item, add, x + (math.random() - 0.5) * 16, y + (math.random() - 0.5) * 16)
+            left = left - add
+        end
+    end
+    if grave.armor then
+        if p.armor == nil then
+            p.armor = grave.armor
+        else
+            game.giveOrDrop(name, grave.armor, 1)
+        end
+    end
+    game.graves[gkey(m.r, m.c)] = nil
+    world.set("elevation", m.r, m.c, 0)
+    if game.onChange then
+        game.onChange("elevation", m.r, m.c, 0)
+    end
+    m.done = true
+    if game.onInventory then
+        game.onInventory(name)
+    end
+    game.syncVitalsFor(name)
+    return true
+end
+
+function game.exportGraves()
+    local list = {}
+    for key, g in pairs(game.graves) do
+        local r, c = key:match("^(%d+),(%d+)$")
+        local slots = {}
+        for i, s in pairs(g.slots) do
+            slots[#slots + 1] = { slot = i, item = s.item, count = s.count, durability = s.durability }
+        end
+        list[#list + 1] = { r = tonumber(r), c = tonumber(c), owner = g.owner, armor = g.armor, slots = slots }
+    end
+    return list
+end
+
+-- yüklerken: bozuk kayıtlar atılır; mezar bloğu olup kaydı olmayan (yetim) mezarlar silinir
+function game.importGraves(list)
+    game.graves = {}
+    for _, d in ipairs(list or {}) do
+        if type(d.r) == "number" and type(d.c) == "number" and type(d.owner) == "string" and world.inBounds(d.r, d.c)
+            and world.layers.elevation[d.r][d.c] == graveBlock.id and type(d.slots) == "table" then
+            local slots = {}
+            for _, s in ipairs(d.slots) do
+                local item = type(s.item) == "string" and items.list[s.item] or nil
+                if item and type(s.slot) == "number" and s.slot >= 1 and s.slot <= game.slotCount
+                    and type(s.count) == "number" and s.count >= 1 and s.count <= item.stack then
+                    slots[s.slot] = { item = s.item, count = s.count, durability = s.durability or item.durability }
+                end
+            end
+            local armor = (type(d.armor) == "string" and items.list[d.armor] and items.list[d.armor].bonus) and d.armor or nil
+            game.graves[gkey(d.r, d.c)] = { owner = d.owner, slots = slots, armor = armor }
+        end
+    end
+    for r = 1, world.rows do
+        for c = 1, world.cols do
+            if world.layers.elevation[r][c] == graveBlock.id and game.graves[gkey(r, c)] == nil then
+                world.layers.elevation[r][c] = 0
+            end
+        end
+    end
+end
+
 local baseDamage = game.damagePlayer
 function game.damagePlayer(name, amount)
     if amount > 0 then
         game.wake(name)
     end
-    return baseDamage(name, amount)
+    local died = baseDamage(name, amount)
+    if died then
+        game.cancelCraft(name)   -- iş malzemeleri envantere dönsün, sonra mezara girsin
+        game.createGrave(name)
+    end
+    return died
+end
+
+-- çalı (bush) kırılınca ara sıra rastgele bir tohum da düşer
+game.bushSeeds = { "wheat_seed", "carrot_seed", "potato_seed", "herb_seed", "sugarcane_seed" }
+game.bushSeedChance = 0.45
+game.onBlockBroken = function(block, r, c)
+    if block.name == "bush" and math.random() < game.bushSeedChance then
+        game.spawnDrop(game.bushSeeds[math.random(1, #game.bushSeeds)], 1,
+            (c - 0.5) * world.size + (math.random() - 0.5) * 12, (r - 0.5) * world.size + (math.random() - 0.5) * 12)
+    end
 end
 
 local needsTimer = 0
@@ -919,7 +1237,7 @@ local function useBed(name, r, c)
     p.bed = { r = r, c = c }
     if game.isNight() then
         for _, z in pairs(game.zombies) do
-            if (z.x - p.x) ^ 2 + (z.y - p.y) ^ 2 < 300 * 300 then
+            if z.kind == nil and (z.x - p.x) ^ 2 + (z.y - p.y) ^ 2 < 300 * 300 then
                 return true                      -- zombiler yakında: uyuyamazsın (ama yatak kaydedildi)
             end
         end
@@ -952,7 +1270,9 @@ local function checkSleep()
     game.nights = game.nights + 1
     growCrops()
     for _, z in pairs(game.zombies) do
-        game.zombies[z.id] = nil
+        if z.kind == nil then
+            game.zombies[z.id] = nil
+        end
     end
     for _, name in ipairs(list) do
         local p = game.players[name]
@@ -1103,6 +1423,17 @@ function game.interact(name, r, c)
             game.giveOrDrop(name, "water", 1)
             return true
         end
+        if item and item.type == "fishingrod" then
+            if (game.fishCd[name] or 0) > 0 then
+                return true
+            end
+            game.fishCd[name] = game.fishTime
+            if math.random() * 100 < item.chance then
+                game.giveOrDrop(name, "rawfish", 1)
+            end
+            wearTool(name, slot, p, 1)
+            return true
+        end
         if p.water >= 99.9 then
             return false
         end
@@ -1195,6 +1526,16 @@ function game.survivalUpdate(dt)
             trySpawn()
         end
     end
+    if not game.isNight() then
+        animalTimer = animalTimer + dt
+        if animalTimer >= 3 then
+            animalTimer = 0
+            trySpawnAnimal()
+        end
+    end
+    for name, left in pairs(game.fishCd) do
+        game.fishCd[name] = left > dt and left - dt or nil
+    end
     updateZombies(dt)
     updateNeeds(dt)
     updateRegrow(dt)
@@ -1209,7 +1550,37 @@ function game.survivalUpdate(dt)
     updateChests()
 end
 
+-- Duvarın içinde kalan oyuncuyu en yakın boş yere çıkarır (çevrimdışıyken üstüne blok konmuş olabilir).
+function game.unstick(name)
+    local p = game.players[name]
+    if p == nil or not world.isBlocked(p.x, p.y, 32, 32) then
+        return false
+    end
+    local r0, c0 = math.floor((p.y + 16) / world.size) + 1, math.floor((p.x + 16) / world.size) + 1
+    for radius = 1, 12 do
+        for dr = -radius, radius do
+            for dc = -radius, radius do
+                if math.max(math.abs(dr), math.abs(dc)) == radius then
+                    local r, c = r0 + dr, c0 + dc
+                    if world.inBounds(r, c) then
+                        local x, y = (c - 1) * world.size, (r - 1) * world.size
+                        if not world.isBlocked(x, y, 32, 32) then
+                            p.x, p.y = x, y
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    p.x, p.y = game.findSpawn()
+    return true
+end
+
 -- client: her kare (host'ta game.update zaten çalışıyor)
+-- Hosttan saniyede 20 kez konum gelir. Diğer oyuncular hedefe yumuşakça yaklaşır; kendi oyuncum ise
+-- gecikme hissedilmesin diye aynı hız/çarpışma kuralıyla hemen yürütülür (tahmin), host'la fark büyürse düzeltilir.
+game.snapDistance = 150      -- tahminle host arasında bu kadar fark olursa host'un konumuna ışınlan
 function game.clientUpdate(dt)
     game.clock = game.clock + dt
     if game.clock >= game.dayLength then
@@ -1220,6 +1591,41 @@ function game.clientUpdate(dt)
         if z.tx then
             z.x = z.x + (z.tx - z.x) * f
             z.y = z.y + (z.ty - z.y) * f
+        end
+    end
+    local fp = 1 - math.exp(-14 * dt)
+    for name, p in pairs(game.players) do
+        if p.tx then
+            local ex, ey = p.tx - p.x, p.ty - p.y
+            if name == game.me then
+                local v = game.vitals[name]
+                local k = game.myKeys
+                local moving = k and (k.w + k.s + k.a + k.d) > 0 and not (v and v.dead) and not game.hud.sleeping
+                if moving then
+                    local dx = (k.d - k.a) * game.speed * dt
+                    local dy = (k.s - k.w) * game.speed * dt
+                    if not world.isBlocked(p.x + dx, p.y, 32, 32) then
+                        p.x = p.x + dx
+                    end
+                    if not world.isBlocked(p.x, p.y + dy, 32, 32) then
+                        p.y = p.y + dy
+                    end
+                    if ex * ex + ey * ey > game.snapDistance ^ 2 then
+                        p.x, p.y = p.tx, p.ty
+                    end
+                else
+                    p.x, p.y = p.x + ex * fp, p.y + ey * fp
+                    if ex * ex + ey * ey > game.snapDistance ^ 2 then
+                        p.x, p.y = p.tx, p.ty
+                    end
+                end
+            else
+                if ex * ex + ey * ey > 200 * 200 then
+                    p.x, p.y = p.tx, p.ty
+                else
+                    p.x, p.y = p.x + ex * fp, p.y + ey * fp
+                end
+            end
         end
     end
 end
@@ -1252,16 +1658,28 @@ function game.drawLife(ox, oy, w, h)
     end
     -- zombiler
     for _, z in pairs(game.zombies) do
-        g.setColor(0.25, 0.55, 0.25)
-        g.rectangle("fill", z.x + 2, z.y + 2, 28, 28)
-        g.setColor(0.8, 0.1, 0.1)
-        g.rectangle("fill", z.x + 7, z.y + 9, 5, 5)
-        g.rectangle("fill", z.x + 20, z.y + 9, 5, 5)
-        if z.hp and z.hp < game.zombieHp then
+        local animal = z.kind and game.animalKinds[z.kind]
+        local maxHp = animal and animal.hp or game.zombieHp
+        if animal then
+            local sz = animal.size
+            local off = (32 - sz) / 2
+            g.setColor(animal.color[1], animal.color[2], animal.color[3])
+            g.rectangle("fill", z.x + off, z.y + off, sz, sz)
+            g.setColor(0.1, 0.1, 0.1)
+            g.rectangle("fill", z.x + off + 3, z.y + off + 4, 3, 3)
+            g.rectangle("fill", z.x + off + sz - 6, z.y + off + 4, 3, 3)
+        else
+            g.setColor(0.25, 0.55, 0.25)
+            g.rectangle("fill", z.x + 2, z.y + 2, 28, 28)
+            g.setColor(0.8, 0.1, 0.1)
+            g.rectangle("fill", z.x + 7, z.y + 9, 5, 5)
+            g.rectangle("fill", z.x + 20, z.y + 9, 5, 5)
+        end
+        if z.hp and z.hp < maxHp then
             g.setColor(0, 0, 0, 0.7)
             g.rectangle("fill", z.x, z.y - 7, 32, 5)
             g.setColor(0.9, 0.2, 0.2)
-            g.rectangle("fill", z.x + 1, z.y - 6, 30 * math.max(0, z.hp) / game.zombieHp, 3)
+            g.rectangle("fill", z.x + 1, z.y - 6, 30 * math.max(0, z.hp) / maxHp, 3)
         end
     end
     -- mermi izleri
@@ -1282,48 +1700,22 @@ function game.updateShots(dt)
     end
 end
 
--- Gece aydınlatması: "ışık haritası" (lightmap). Ekran boyunda bir tuval gece rengine boyanır, lamba/ateş/oyuncu
--- yerlerine yumuşak yuvarlak ışık eklenir (add), sonra tuval sahnenin üstüne çarpılır (multiply).
--- Işık merkezi gündüz nasıl görünüyorsa öyle görünür, dışarı doğru yumuşakça kararır.
-game.nightColor = { 0.16, 0.19, 0.34 }     -- tam gecede ışıksız yerlerin çarpanı (küçük = daha karanlık)
-game.playerLight = 110                     -- oyuncunun kendi ışığı (piksel yarıçap); 0 = kapalı
+-- Gece aydınlatması: sahnenin üstüne, köşeleri yumuşak renkli (alfalı) bir ağ (Mesh) çizilir.
+-- Her köşenin karanlığı = gece karanlığı x (1 - o noktadaki ışık). Işık lamba/ateş/oyuncu çevresinde
+-- smoothstep ile yumuşakça söner; ışığın ortası tamamen şeffaf kalır (gündüz nasıl görünüyorsa öyle).
+-- Canvas/shader/imageData gerekmez, sadece love.graphics.newMesh.
+game.nightColor = { 0.02, 0.03, 0.12 }     -- karanlığın rengi
+game.nightAlpha = 0.85                     -- tam gecede ışıksız yerin karartma gücü (1 = simsiyah)
+game.playerLight = 120                     -- oyuncunun kendi ışığı (piksel yarıçap); 0 = kapalı
+game.lightStep = 20                        -- ağ hücresi (piksel): küçük = daha pürüzsüz, daha yavaş
 
-local lightCanvas, lightW, lightH, lightSprite, lightBroken = nil, 0, 0, nil, false
+local mesh, meshCols, meshRows, meshStep, meshBroken = nil, 0, 0, 0, false
 
-local function makeSprite()
-    local size = 128
-    local data = love.graphics.newImageData(size, size)
-    data:mapPixel(function(x, y)
-        local d = math.sqrt((x - size / 2 + 0.5) ^ 2 + (y - size / 2 + 0.5) ^ 2) / (size / 2)
-        local v = 0
-        if d < 1 then
-            v = 1 - d * d * (3 - 2 * d)         -- smoothstep: ortası dolu, kenarı yumuşak
-        end
-        return v, v, v, 1
-    end)
-    local image = love.graphics.newImage(data)
-    image:setFilter("linear", "linear")
-    return image
-end
-
-local function prepare(w, h)
-    if lightBroken then
-        return false
+local function smooth(d)                   -- d: 0 (merkez) .. 1 (kenar)  ->  1 .. 0
+    if d >= 1 then
+        return 0
     end
-    local ok = pcall(function()
-        if lightSprite == nil then
-            lightSprite = makeSprite()
-        end
-        if lightCanvas == nil or lightW ~= w or lightH ~= h then
-            lightCanvas = love.graphics.newCanvas(w, h)
-            lightW, lightH = w, h
-        end
-    end)
-    if not ok then
-        lightBroken = true
-        return false
-    end
-    return true
+    return 1 - d * d * (3 - 2 * d)
 end
 
 function game.drawNight(ox, oy, w, h)
@@ -1333,24 +1725,10 @@ function game.drawNight(ox, oy, w, h)
     end
     local g = love.graphics
     local nc = game.nightColor
-    local ar, ag, ab = 1 + (nc[1] - 1) * dark, 1 + (nc[2] - 1) * dark, 1 + (nc[3] - 1) * dark
-    if not prepare(w, h) then
-        g.setColor(0.02, 0.03, 0.12, 0.7 * dark)       -- tuval yoksa: düz karartma
-        g.rectangle("fill", ox, oy, w, h)
-        g.setColor(1, 1, 1)
-        return
-    end
+    local maxA = game.nightAlpha * dark
 
-    g.push()
-    g.origin()                          -- tuvalda ekran koordinatı kullanılır (kamera kaydırması yok)
-    g.setCanvas(lightCanvas)
-    g.clear(ar, ag, ab, 1)
-    g.setBlendMode("add")
-    local function light(x, y, radius, r, gr, b, power)
-        local sx = radius * 2 / 128
-        g.setColor(r * power, gr * power, b * power, 1)
-        g.draw(lightSprite, x - ox - radius, y - oy - radius, 0, sx, sx)
-    end
+    -- ışık kaynakları
+    local lights = {}
     local r1 = math.max(1, math.floor(oy / world.size) - 9)
     local r2 = math.min(world.rows, math.floor((oy + h) / world.size) + 10)
     local c1 = math.max(1, math.floor(ox / world.size) - 9)
@@ -1363,26 +1741,75 @@ function game.drawNight(ox, oy, w, h)
             if block and block.light then
                 local flick = 1
                 if block.campfire then
-                    flick = 0.94 + 0.06 * math.sin(t * 9 + r * 7 + c) + 0.03 * math.sin(t * 23 + c)
+                    flick = 0.95 + 0.05 * math.sin(t * 9 + r * 7 + c) + 0.025 * math.sin(t * 23 + c)
                 end
-                light((c - 0.5) * world.size, (r - 0.5) * world.size, block.light * flick, 1.0, 0.92, 0.75, 1)
+                lights[#lights + 1] = { (c - 0.5) * world.size, (r - 0.5) * world.size, block.light * flick, 1 }
             end
         end
     end
     if game.playerLight > 0 then
         for name, p in pairs(game.players) do
             if game.online[name] and not game.isDead(name) then
-                light(p.x + 16, p.y + 16, game.playerLight, 1, 1, 1, 0.55)
+                lights[#lights + 1] = { p.x + 16, p.y + 16, game.playerLight, 0.9 }
             end
         end
     end
-    g.setCanvas()
-    g.pop()
-    g.setBlendMode("multiply", "premultiplied")
+
+    local step = game.lightStep
+    local cols, rows = math.ceil(w / step) + 1, math.ceil(h / step) + 1
+    local ok = not meshBroken
+    if ok then
+        ok = pcall(function()
+            if mesh == nil or meshCols ~= cols or meshRows ~= rows or meshStep ~= step then
+                local verts, index = {}, {}
+                for i = 1, cols * rows do
+                    verts[i] = { 0, 0, 0, 0, 1, 1, 1, 1 }
+                end
+                for j = 0, rows - 2 do
+                    for i = 0, cols - 2 do
+                        local a = j * cols + i + 1
+                        index[#index + 1], index[#index + 2], index[#index + 3] = a, a + 1, a + cols
+                        index[#index + 1], index[#index + 2], index[#index + 3] = a + 1, a + cols + 1, a + cols
+                    end
+                end
+                mesh = love.graphics.newMesh(verts, "triangles", "stream")
+                mesh:setVertexMap(index)
+                meshCols, meshRows, meshStep = cols, rows, step
+            end
+            local verts, n = {}, 0
+            for j = 0, rows - 1 do
+                local y = oy + j * step
+                for i = 0, cols - 1 do
+                    local x = ox + i * step
+                    local level = 0
+                    for k = 1, #lights do
+                        local l = lights[k]
+                        local dx, dy = x - l[1], y - l[2]
+                        local rad = l[3]
+                        if dx < rad and dx > -rad and dy < rad and dy > -rad then
+                            level = level + smooth(math.sqrt(dx * dx + dy * dy) / rad) * l[4]
+                        end
+                    end
+                    if level > 1 then
+                        level = 1
+                    end
+                    n = n + 1
+                    verts[n] = { x, y, 0, 0, nc[1], nc[2], nc[3], maxA * (1 - level) }
+                end
+            end
+            mesh:setVertices(verts)
+        end)
+    end
+    if not ok then
+        meshBroken = true
+        g.setColor(nc[1], nc[2], nc[3], 0.7 * dark)      -- ağ yoksa: düz karartma
+        g.rectangle("fill", ox, oy, w, h)
+        g.setColor(1, 1, 1)
+        return
+    end
     g.setColor(1, 1, 1, 1)
-    g.draw(lightCanvas, ox, oy)
-    g.setBlendMode("alpha")
-    g.setColor(1, 1, 1)
+    g.draw(mesh, 0, 0)
 end
+
 
 end

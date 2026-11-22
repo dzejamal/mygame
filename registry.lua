@@ -17,7 +17,8 @@ registry.stations = {}   -- registry.stations[blokİsmi] = { title = "Craft Tabl
 registry.recipes = {}    -- registry.recipes[eşyaİsmi] = tarif
 registry.recipeList = {} -- tarifler content.lua'da yazıldığı sırayla
 registry.veinSpawns = {} -- maden damarı dağılımı (veinspawn satırları)
-registry.smelting = {}   -- registry.smelting[girişEşyası] = { output=, time=, coal=, yield= }  (furnace tariflerinden çıkar)
+registry.processors = {}  -- registry.processors[istasyon] = { fuel = yakıtEşyası ya da nil }   (kendi slotları olan istasyonlar)
+registry.processing = {}  -- registry.processing[istasyon][girişEşyası] = { output=, time=, fuel=, inCount=, yield= }
 registry.layers = { "base", "ground", "elevation" }   -- çizim sırası (alttan üste)
 
 -- kategori kodları (id'nin son iki hanesi)
@@ -356,6 +357,14 @@ function registry.station(...)
     registry.stations[d.name] = { title = d.title }
 end
 
+-- işlem istasyonu: processor("furnace", "coal")  -> o istasyon blok envanteri olur (giriş / yakıt / çıkış). Yakıtsız: processor("fermentationbarrel")
+function registry.processor(station, fuel)
+    if registry.stations[station] == nil then
+        fail("processor('" .. tostring(station) .. "'): önce station(...) ile tanımlanmalı")
+    end
+    registry.processors[station] = { fuel = fuel }
+end
+
 -- duvar: (id, isim, renk, can, alet [, düşen, etiket, stack])   elevation katmanı, katı
 function registry.wall(...)
     local d = readArgs({ "id", "name", "color", "health", "tool", "drop", "label", "stack" }, ...)
@@ -616,6 +625,11 @@ function registry.finish()
         end
         v.where = nil
     end
+    for st, proc in pairs(registry.processors) do
+        if proc.fuel and registry.items[proc.fuel] == nil then
+            error("processor('" .. st .. "') yakıtı '" .. proc.fuel .. "' diye bir eşya yok", 0)
+        end
+    end
     for _, r in ipairs(registry.recipeList) do
         local out = registry.items[r.output]
         if out == nil then
@@ -628,25 +642,28 @@ function registry.finish()
             error(r.where .. ": '" .. r.output .. "' süresi sıfır ya da pozitif sayı olmalı", 0)
         end
         for _, st in ipairs(r.stations) do
-            if st == "furnace" then
-                -- furnace tarifi = tek bir giriş eşyası (sayısı 1) + kömür. Furnace'ın kendi slotlarında pişer.
-                local source, coal = nil, 0
+            local proc = registry.processors[st]
+            if proc then
+                -- işlem istasyonu tarifi = tek bir giriş eşyası (istediğin sayıda) + varsa istasyonun yakıtı.
+                -- İstasyonun KENDİ giriş / yakıt / çıkış slotlarında pişer.
+                local source, inCount, fuel = nil, 1, 0
                 for _, input in ipairs(r.inputs) do
-                    if input.item == "coal" then
-                        coal = coal + input.count
-                    elseif source == nil and input.count == 1 then
-                        source = input.item
+                    if proc.fuel and input.item == proc.fuel then
+                        fuel = fuel + input.count
+                    elseif source == nil then
+                        source, inCount = input.item, input.count
                     else
-                        error(r.where .. ": furnace tarifi '" .. r.output .. "' tek bir giriş eşyası (sayısı 1) ve istersen coal içermeli", 0)
+                        error(r.where .. ": " .. st .. " tarifi '" .. r.output .. "' tek bir giriş eşyası ve istersen " .. tostring(proc.fuel) .. " içermeli", 0)
                     end
                 end
                 if source == nil then
-                    error(r.where .. ": furnace tarifi '" .. r.output .. "' için giriş eşyası yok", 0)
+                    error(r.where .. ": " .. st .. " tarifi '" .. r.output .. "' için giriş eşyası yok", 0)
                 end
-                if registry.smelting[source] then
-                    error(r.where .. ": '" .. source .. "' zaten başka bir furnace tarifinin girişi", 0)
+                registry.processing[st] = registry.processing[st] or {}
+                if registry.processing[st][source] then
+                    error(r.where .. ": '" .. source .. "' zaten başka bir " .. st .. " tarifinin girişi", 0)
                 end
-                registry.smelting[source] = { output = r.output, time = r.time, coal = coal, yield = r.yield }
+                registry.processing[st][source] = { output = r.output, time = r.time, fuel = fuel, inCount = inCount, yield = r.yield }
             end
             if st ~= "hand" and registry.stations[st] == nil then
                 error(r.where .. ": '" .. r.output .. "' tarifindeki istasyon '" .. st .. "' tanımlı değil (hand ya da bir station)", 0)

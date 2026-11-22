@@ -12,16 +12,107 @@ local nameByConn = {}
 local peerByName = {}
 local lastMining = nil   -- client: hosta en son bildirdiğim kırma durumu
 
+network.PORT = 6789          -- ENet UDP portu (host bunu dinler)
+local MAX_CLIENTS = 8
+local CHANNELS = 2           -- kanal 0: güvenilir (olaylar). kanal 1: güvenilmez/hızlı (konum, tuşlar, zombiler)
+local FAST = 1
+local JOIN_TIMEOUT = 10      -- saniye: bu sürede host'a bağlanamazsam vazgeç
+local SEND_EVERY = 0.05      -- konum / tuş mesajları saniyede 20 kez
+
+local joined = false         -- client: host'tan ilk dünya verisi geldi mi
+local target = nil           -- client: bağlandığım adres (ekranda göstermek için)
+local connectedAt = nil      -- client: bağlanmaya başladığım an
+local failed = false
+local posTimer = 0
+local keysTimer = 0
+local lastKeys = nil
+network.onFail = nil         -- function(mesaj): bağlantı koptu / reddedildi / kurulamadı
+
+-- hızlı (kaybolabilir) mesajlar: eski bir konum paketi kaybolursa yenisi zaten geliyor
+local function fastBroadcast(text)
+    if net then
+        net:broadcast(text, FAST, "unreliable")
+    end
+end
+
+local function fail(message)
+    if failed then
+        return
+    end
+    failed = true
+    print(message)
+    if network.onFail then
+        network.onFail(message)
+    end
+end
+
+-- "100.64.0.5", "host:7000", "localhost" -> adres, port   (hatada nil, açıklama)
+function network.parseAddress(text)
+    text = (text or ""):match("^%s*(.-)%s*$")
+    if text == "" then
+        text = "localhost"
+    end
+    local host, port = text:match("^([%w%.%-]+):(%d+)$")
+    if host == nil then
+        host = text:match("^([%w%.%-]+)$")
+        port = network.PORT
+    end
+    port = tonumber(port)
+    if host == nil or port == nil or port < 1 or port > 65535 then
+        return nil, "Invalid address: '" .. text .. "' (example: 100.64.0.5 or 192.168.1.20:6789)"
+    end
+    return host, port
+end
+
+-- Başarılıysa true; olmazsa false, açıklama döner (host: port dolu, client: adres bozuk).
 function network.load(role, nickname, extra)
     myName = nickname
+    failed, joined = false, false
     if role == "host" then
-        net = enet.host_create("localhost:6789")
-        print("host started")
+        -- "*" = her ağ arayüzünden (LAN, Tailscale ...) bağlantı kabul et
+        local ok, result = pcall(enet.host_create, "*:" .. network.PORT, MAX_CLIENTS, CHANNELS)
+        if not ok or result == nil then
+            return false, "Could not start the host: UDP port " .. network.PORT
+                .. " is busy (is another copy of the game already running?)"
+        end
+        net = result
+        print("host started on port " .. network.PORT)
     else
-        net = enet.host_create()
-        peer = net:connect("localhost:6789")
-        print("connecting")
+        local host, port = network.parseAddress(extra)
+        if host == nil then
+            return false, port
+        end
+        local ok, result = pcall(enet.host_create, nil, 1, CHANNELS)
+        if not ok or result == nil then
+            return false, "Could not create the network client"
+        end
+        net = result
+        target = host .. ":" .. port
+        peer = net:connect(target, CHANNELS)
+        connectedAt = love.timer.getTime()
+        print("connecting to " .. target)
     end
+    return true
+end
+
+-- client: host'a bağlanıp dünyayı aldım mı?
+function network.isReady()
+    return peer == nil or joined
+end
+
+function network.target()
+    return target
+end
+
+-- client: ping (ms), bilinmiyorsa nil
+function network.ping()
+    if peer and peer.round_trip_time then
+        local ok, v = pcall(peer.round_trip_time, peer)
+        if ok then
+            return v
+        end
+    end
+    return nil
 end
 
 function network.isClient()
@@ -123,7 +214,7 @@ end
 
 function network.sendZombies()
     if net then
-        net:broadcast("zom," .. game.zombiesText())
+        fastBroadcast("zom," .. game.zombiesText())
     end
 end
 
@@ -219,24 +310,41 @@ function network.quit()
     end
 end
 
-function network.update()
-
+function network.update(dt)
+    dt = dt or 1 / 60
     local event = net:service(0)
 
-    --client sends
+    --client sends: tuşlar değişince hemen, değişmese de saniyede 20 kez (kaybolan paketi düzeltir)
     if peer and peer:state() == "connected" then
-        peer:send("keys," .. key("w") .. "," .. key("s") .. "," .. key("a") .. "," .. key("d"))
+        keysTimer = keysTimer + dt
+        local w, s, a, d = key("w"), key("s"), key("a"), key("d")
+        game.myKeys = { w = w, s = s, a = a, d = d }
+        local text = "keys," .. w .. "," .. s .. "," .. a .. "," .. d
+        if text ~= lastKeys or keysTimer >= SEND_EVERY then
+            keysTimer = 0
+            lastKeys = text
+            peer:send(text, FAST, "unreliable")
+        end
+        if not joined and love.timer.getTime() - connectedAt > JOIN_TIMEOUT then
+            fail("Could not connect to " .. tostring(target) .. " (no answer from the host)")
+        end
+    elseif peer and not joined and connectedAt and love.timer.getTime() - connectedAt > JOIN_TIMEOUT then
+        fail("Could not connect to " .. tostring(target) .. " (no answer from the host)")
     end
 
-    --host sends
+    --host sends: konumlar saniyede 20 kez
     if not peer then
-        local parts = {}
-        for name, p in pairs(game.players) do
-            if game.online[name] then
-                parts[#parts + 1] = name .. ":" .. math.floor(p.x) .. ":" .. math.floor(p.y)
+        posTimer = posTimer + dt
+        if posTimer >= SEND_EVERY then
+            posTimer = 0
+            local parts = {}
+            for name, p in pairs(game.players) do
+                if game.online[name] then
+                    parts[#parts + 1] = name .. ":" .. math.floor(p.x) .. ":" .. math.floor(p.y)
+                end
             end
+            fastBroadcast("pos," .. table.concat(parts, ","))
         end
-        net:broadcast("pos," .. table.concat(parts, ","))
     end
 
     --event loop
@@ -249,17 +357,39 @@ function network.update()
                 peer:send("join" .. "," .. myName)
             end
 
+            if event.type == "disconnect" then
+                if joined then
+                    fail("Connection to the host was lost")
+                else
+                    fail("Could not connect to " .. tostring(target))
+                end
+            end
+
             if event.type == "receive" then
                 local kind, rest = string.match(event.data, "^(%a+),(.*)$")
 
                 if kind == "pos" then
-                    game.players = {}
-                    game.online = {}
+                    -- Konumlar hedef olarak saklanır; game.clientUpdate her karede yumuşakça yaklaşır
+                    -- (kendi oyuncum için ayrıca tahmin yürütülür).
+                    local seen = {}
                     for entry in string.gmatch(rest, "[^,]+") do
                         local name, x, y = string.match(entry, "^([%w_]+):(%-?%d+):(%-?%d+)$")
                         if name and x and y then
-                            game.players[name] = { x = tonumber(x), y = tonumber(y) }
+                            x, y = tonumber(x), tonumber(y)
+                            seen[name] = true
+                            local p = game.players[name]
+                            if p == nil then
+                                game.players[name] = { x = x, y = y, tx = x, ty = y }
+                            else
+                                p.tx, p.ty = x, y
+                            end
                             game.online[name] = true
+                        end
+                    end
+                    for name in pairs(game.players) do
+                        if not seen[name] then
+                            game.players[name] = nil
+                            game.online[name] = nil
                         end
                     end
                 end
@@ -290,6 +420,7 @@ function network.update()
                 end
 
                 if kind == "world" then
+                    joined = true
                     local layer, csv = string.match(rest, "^([%w_]+):(.*)$")
                     if layer then
                         world.deserializeLayer(layer, csv)
@@ -304,8 +435,7 @@ function network.update()
                 end
 
                 if kind == "denied" then
-                    print("Server rejected: " .. rest)
-                    love.event.quit()
+                    fail("The host rejected the connection: " .. rest)
                 end
 
                 if kind == "inv" then
@@ -426,6 +556,7 @@ function network.update()
                     if name then
                         local w, s, a, d = string.match(rest, "(%d),(%d),(%d),(%d)")
                         game.keys[name] = { w = tonumber(w), s = tonumber(s), a = tonumber(a), d = tonumber(d) }
+                        game.keysAt[name] = game.netClock
                     end
                 end
 
@@ -563,6 +694,7 @@ function network.update()
                 print("left: " .. tostring(name))
                 if name then
                     game.keys[name] = nil
+                    game.keysAt[name] = nil
                     game.mining[name] = nil
                     game.online[name] = nil
                     game.watchers[name] = nil

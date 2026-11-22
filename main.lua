@@ -1,13 +1,18 @@
 local game = require "game"
+local registry = require "registry"
 local network = require "network"
 local save = require "save"
 local utils = require "utils"
 local world = require "world"
 local ui = require "ui"
 local camera = require "camera"
+local menu = require "menu"
 
 local data = nil
 local mapName = nil
+
+local playing = false      -- false: ana menü açık
+local leaving = false      -- menüye dönüş başladı (bir kez)
 
 local saveTimer = 0
 local saveEvery = 30   -- saniyə
@@ -17,6 +22,7 @@ local function saveGame()
     data.drops = game.exportDrops()
     data.crops = game.exportCrops()
     data.chests = game.exportChests()
+    data.graves = game.exportGraves()
     data.time = { clock = game.clock, nights = game.nights }
     data.regrow = game.exportRegrow()
     data.furnaces = game.exportFurnaces()
@@ -24,16 +30,33 @@ local function saveGame()
     save.write(mapName, data)
 end
 
-function love.load(args)
-    math.randomseed(os.time())
-    local role = args[1]
-    local nickname = args[2]
-    local third = args[3]
-    if not utils.validName(nickname) then
-        print("usage: love . host <nickname> <map>  |  love . client <nickname> <ip>")
-        love.event.quit()
+-- Oyundan ana menüye dön (bağlantı koptu, reddedildi, kurulamadı ...). Mesaj menüde görünür.
+-- love.event.quit("restart") oyunu yeniden başlatır; love.quit host'ta haritayı kaydeder.
+local function returnToMenu(message)
+    if leaving then
         return
     end
+    leaving = true
+    menu.writeMessage(message)
+    love.event.quit("restart")
+end
+
+-- Oyunu başlat. Başarılıysa true; olmadıysa false, açıklama (menüde gösterilir).
+local function startGame(role, nickname, third)
+    if role == "host" then
+        third = third or "world"
+    end
+    -- önce ağ: port dolu / adres bozuksa dünyayı yüklemeden vazgeç
+    local ok, err = network.load(role, nickname, third)
+    if not ok then
+        return false, err
+    end
+    network.onFail = returnToMenu
+    pcall(function()
+        if love.keyboard and love.keyboard.setKeyRepeat then
+            love.keyboard.setKeyRepeat(false)
+        end
+    end)
 
     game.me = nickname    -- kamera hangi oyuncuyu takip edeceğini buradan bilir
     if role == "host" then
@@ -42,7 +65,6 @@ function love.load(args)
         print("map: " .. third)
         game.players = data.players
     end
-    network.load(role, nickname, third)
     world.load()
     if data then
         world.generate()                 -- yeni/genişleyen alanları doldur, save üstüne yazar
@@ -60,6 +82,7 @@ function love.load(args)
             game.setTime(data.time.clock, data.time.nights)
         end
         game.importChests(data.chests)
+        game.importGraves(data.graves)
         game.importRegrow(data.regrow)
         game.importCrops(data.crops)
         game.importFurnaces(data.furnaces)
@@ -82,13 +105,34 @@ function love.load(args)
     game.onNeeds = network.sendNeeds
     game.onChest = network.sendChest
     game.onFurnace = network.sendFurnace
+    playing = true
+    return true
+end
+
+function love.load(args)
+    math.randomseed(os.time())
+    args = args or {}
+    -- oyundan menüye dönüş mesajı varsa (ya da argüman yoksa) menü açılır
+    local message = menu.takeMessage()
+    if message == nil and (args[1] == "host" or args[1] == "client") then
+        if utils.validName(args[2]) then
+            local ok, err = startGame(args[1], args[2], args[3])
+            if ok then
+                return
+            end
+            message = err
+        else
+            message = "usage: love . host <nickname> <map>  |  love . client <nickname> <ip>"
+        end
+    end
+    menu.load(message)
 end
 
 -- hostun furnace içini bana göndermesi için: furnace menüsü açıldı / kapandı diye haber ver
 local watching = nil
 local function syncFurnaceWatch()
     local key = nil
-    if ui.station == "furnace" and ui.cell then
+    if ui.station and registry.processors[ui.station] and ui.cell then
         key = ui.cell[1] .. "," .. ui.cell[2]
     end
     if key == watching then
@@ -138,7 +182,25 @@ local function syncChestWatch()
     watchingChest = key
 end
 
+-- menüden başlat: role döndüyse oyunu başlat, hata varsa menüde göster
+local function menuStart(role, nick, third)
+    if role == "quit" then
+        love.event.quit()
+        return
+    end
+    if role then
+        local ok, err = startGame(role, nick, third)
+        if not ok then
+            menu.message = err
+        end
+    end
+end
+
 function love.update(dt)
+    if not playing then
+        menu.update(dt)
+        return
+    end
     -- sol tık basılıysa (ve arayüzün üstünde değilse) mouse'un altındaki hücreyi kır
     local mx, my = love.mouse.getPosition()
     local mining = love.mouse.isDown(1) and not ui.overUi(mx, my)
@@ -157,7 +219,9 @@ function love.update(dt)
         game.clientUpdate(dt)
         game.updateShots(dt)
     end
-    network.update()
+    network.update(dt)
+    ui.info = network.isClient() and (network.ping() and ("ping " .. math.floor(network.ping() + 0.5) .. " ms") or "")
+        or ("HOST | players: " .. (function() local n = 0 for _ in pairs(game.online) do n = n + 1 end return n end)())
 
     -- istasyon menüsü açıkken istasyondan uzaklaşılırsa (ya da istasyon kırılırsa) menü kapanır
     if ui.station and ui.cell then
@@ -186,6 +250,10 @@ function love.update(dt)
 end
 
 function love.mousepressed(mx, my, button)
+    if not playing then
+        menuStart(menu.mousepressed(mx, my, button))
+        return
+    end
     if ui.overUi(mx, my) then
         if ui.furnaceMode() then
             -- furnace menüsü: envanter slotuna tıkla = içeri koy (sağ tık: 1 tane), furnace slotuna tıkla = hepsini al
@@ -278,11 +346,34 @@ end
 
 -- fare tekerleği: craft listesini kaydır
 function love.wheelmoved(x, y)
+    if not playing then
+        return
+    end
     local mx, my = love.mouse.getPosition()
     ui.wheel(y, mx, my)
 end
 
+function love.textinput(text)
+    if not playing then
+        menu.textinput(text)
+    end
+end
+
 function love.keypressed(key)
+    if not playing then
+        menuStart(menu.keypressed(key))
+        return
+    end
+    -- bağlanırken ESC: vazgeç, menüye dön
+    if key == "escape" and not network.isReady() then
+        returnToMenu("Connection cancelled")
+        return
+    end
+    -- F10: ana menüye dön (host isen harita kaydedilir)
+    if key == "f10" then
+        returnToMenu(nil)
+        return
+    end
     -- TAB: envanter (+ elle craft listesi). E: yakındaki istasyonu aç / kapat. ESC: menüleri kapat.
     if key == "tab" then
         ui.toggle()
@@ -322,6 +413,10 @@ function love.keypressed(key)
 end
 
 function love.draw()
+    if not playing then
+        menu.draw()
+        return
+    end
     camera.start()
     local ox, oy = camera.origin()
     local sw, sh = love.graphics.getWidth(), love.graphics.getHeight()
@@ -332,11 +427,20 @@ function love.draw()
     game.drawNight(ox, oy, sw, sh)
     camera.stop()
     ui.draw()
+    if not network.isReady() then
+        local w, h = love.graphics.getWidth(), love.graphics.getHeight()
+        love.graphics.setColor(0, 0, 0, 0.8)
+        love.graphics.rectangle("fill", 0, 0, w, h)
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.printf("Connecting to " .. tostring(network.target()) .. " ...\nEsc: cancel", 0, h / 2 - 20, w, "center")
+    end
 end
 
 function love.quit()
-    network.quit()
-    if not network.isClient() then
-        saveGame()
+    if playing then
+        network.quit()
+        if not network.isClient() then
+            saveGame()
+        end
     end
 end
