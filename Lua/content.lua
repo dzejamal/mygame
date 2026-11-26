@@ -261,6 +261,7 @@ wall( 516, "glass_block", { 0.75, 0.9, 0.95 }, 20,  "pickaxe", nil,   "glas")
 --      id   isim     katman    renk                  can  alet      düşen etiket
 ground( 117, "grass", "ground", { 0.25, 0.65, 0.25 }, 50,  "shovel", nil,  "gras")
 ground( 217, "dirt",  "base",   { 0.55, 0.4, 0.25 })    -- can yok = kırılamaz
+R.tileset("grass", "Assets/Sprites/Grass.png")   -- grass artık resimle çizilir (komşulara göre köşe/kenar seçilir)
 ground( 417, "farmland", "ground", { 0.38, 0.25, 0.14 })   -- kürekle sürülmüş toprak (tohum buraya ekilir)
 ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand", "sand")   -- kırılınca sand düşer
 
@@ -331,6 +332,7 @@ kit("stone_axe")
 kit("stone_sword")
 kit("stone_shovel")
 kit("stone_wall", 16)
+kit("grass", 64, 8)           -- yeni haritada çimen koyma denemesi için
 
 -- ====================================================================================
 -- TARİFLER

@@ -177,7 +177,7 @@ local function trySpawnAnimal()
         if x > 0 and y > 0 and x < world.cols * world.size - 32 and y < world.rows * world.size - 32 and boxFree(x, y) then
             local r, c = math.floor((y + 16) / world.size) + 1, math.floor((x + 16) / world.size) + 1
             local ground = world.layers.ground[r][c]
-            if ground == blocks.byName["grass"].id then
+            if ground == 0 or ground == blocks.byName["grass"].id then
                 game.spawnAnimal(x, y, game.animalKindList[math.random(1, #game.animalKindList)])
                 return
             end
@@ -1480,7 +1480,7 @@ function game.interact(name, r, c)
         local ground = world.layers.ground[r][c]
         local farm, grass = blocks.byName["farmland"].id, blocks.byName["grass"].id
         local newId = nil
-        if ground == grass then
+        if ground == grass or ground == 0 then
             newId = farm
         elseif ground == farm then
             newId = grass

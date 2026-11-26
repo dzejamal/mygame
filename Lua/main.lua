@@ -1,3 +1,8 @@
+-- Assets klasörü mygame/Assets'te durur; Lua/Assets bir kısayol (symlink) olarak ona bağlanır. LÖVE'de kısayol izni gerekir.
+if love.filesystem.setSymlinksEnabled then
+    love.filesystem.setSymlinksEnabled(true)
+end
+
 local game = require "game"
 local registry = require "registry"
 local network = require "network"

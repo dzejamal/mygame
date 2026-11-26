@@ -1162,8 +1162,14 @@ function game.ensurePlayer(name)
 
     if p.slots == nil then
         p.slots = emptySlots()
-        for i, entry in ipairs(items.startKit) do
-            p.slots[i] = makeStack(entry.item, entry.count)
+        local nextSlot = 1
+        for _, entry in ipairs(items.startKit) do
+            if entry.slot then
+                p.slots[entry.slot] = makeStack(entry.item, entry.count)   -- sabit slot (kit(eşya, adet, slot))
+            else
+                p.slots[nextSlot] = makeStack(entry.item, entry.count)
+                nextSlot = nextSlot + 1
+            end
         end
     else
         local oldSave = #p.slots <= 5

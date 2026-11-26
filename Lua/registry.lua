@@ -357,6 +357,18 @@ function registry.station(...)
     registry.stations[d.name] = { title = d.title }
 end
 
+-- blok resimle çizilsin: tileset("grass", "Sprites/grass.png")  (4x4, 16 tile; komşulara göre otomatik seçilir)
+function registry.tileset(blockName, path)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("tileset('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if type(path) ~= "string" then
+        fail("tileset('" .. blockName .. "'): resim yolu yazı olmalı")
+    end
+    block.tileset = path
+end
+
 -- işlem istasyonu: processor("furnace", "coal")  -> o istasyon blok envanteri olur (giriş / yakıt / çıkış). Yakıtsız: processor("fermentationbarrel")
 function registry.processor(station, fuel)
     if registry.stations[station] == nil then
@@ -556,8 +568,8 @@ function registry.recipesFor(station)
 end
 
 -- yeni oyuncunun başlangıç eşyası: kit("stone_wall", 16)
-function registry.kit(itemName, count)
-    registry.startKit[#registry.startKit + 1] = { item = itemName, count = count or 1, where = where() }
+function registry.kit(itemName, count, slot)
+    registry.startKit[#registry.startKit + 1] = { item = itemName, count = count or 1, slot = slot, where = where() }
 end
 
 -- content.lua'nın sonunda çağrılır: eşya/blok/alet isimlerinin birbirine uyup uymadığını kontrol eder

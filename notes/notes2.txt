@@ -3,3 +3,5 @@ git commit -m "ne degisti"
 git push
 
 
+simdi png sistemine gecmeyi dusunuyorum ilk once kolayca ne istediyimi anlatcam bi dusun.
+her tile veya herhangi blok icin kendi sistemini yapcaz mesela bu atdigim grass.png yi her biri 16piksel olmakla parcalayip herbirne birer rakav verelim mesela sol ustden saga dogru baslayarak 1 2 3 4 asagi 5 6 7 8 asagi 9 10 11 12 asagi 13 14 15 16 gibi idler verdik. sonra diyorumki elimde grass itemi varsa (su anlik yere koyabilen yapicaz denemek icin) tikladigim yerde ground seviyesinde grass yoksa oraya bu idlerden birinin resmini koyacak, hangi id oldugunu da sagina soluna asagi yukari ve 4 capraza bakarak belirleyecek bir rule tile sistemi gibi dusun ama saf lua ile yapicaz. ne dusunuyorsun?

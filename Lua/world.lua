@@ -25,11 +25,14 @@ end
 -- idx = (r - 1) * cols + c
 world.damage = {}
 
+local autotile = require "autotile"
+
 local function index(r, c)
     return (r - 1) * world.cols + c
 end
 
--- yeni dünya: base her yer dirt, ground her yer grass, elevation boş
+-- yeni dünya: base her yer dirt, ground ve elevation boş (çimeni oyuncu koyar).
+-- world.startGround = "grass" yazılırsa (test için) ground baştan o blokla dolar.
 function world.load()
     for _, name in ipairs(blocks.layers) do
         world.layers[name] = emptyLayer(0)
@@ -38,7 +41,9 @@ function world.load()
     for r = 1, world.rows do
         for c = 1, world.cols do
             world.layers.base[r][c] = blocks.byName["dirt"].id
-            world.layers.ground[r][c] = blocks.byName["grass"].id
+            if world.startGround then
+                world.layers.ground[r][c] = blocks.byName[world.startGround].id
+            end
         end
     end
 end
@@ -254,10 +259,19 @@ function world.draw(left, top, width, height)
                             shade = 1 - 0.6 * d / blocks.list[id].health
                         end
                     end
-                    love.graphics.setColor(color[1] * shade, color[2] * shade, color[3] * shade)
-                    love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
-                    -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
                     local block = blocks.list[id]
+                    local sheet = block.tileset and autotile.sheet(block.tileset)
+                    if sheet then
+                        local same = function(rr, cc)
+                            return not world.inBounds(rr, cc) or layer[rr][cc] == id
+                        end
+                        love.graphics.setColor(shade, shade, shade)
+                        autotile.draw(sheet, autotile.tileFor(same, r, c), (c - 1) * world.size, (r - 1) * world.size, world.size)
+                    else
+                        love.graphics.setColor(color[1] * shade, color[2] * shade, color[3] * shade)
+                        love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
+                    end
+                    -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
                     if block.station or block.vein or block.door or block.light or block.grave then
                         love.graphics.setColor(1, 1, 1)
                         love.graphics.print(block.label, (c - 1) * world.size + 2, (r - 1) * world.size + 9)
