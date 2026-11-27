@@ -59,6 +59,26 @@ function autotile.sheet(path)
     return sheets[path] or nil
 end
 
+-- tek resim (ağaç gibi): autotile.picture(yol) -> { image, w, h } ya da nil (dosya yok / çizim yok)
+local pictures = {}
+
+function autotile.picture(path)
+    local cached = pictures[path]
+    if cached ~= nil then
+        return cached or nil
+    end
+    pictures[path] = false
+    pcall(function()
+        if love.graphics and love.graphics.newImage and love.filesystem.getInfo(path) then
+            local image = love.graphics.newImage(path)
+            image:setFilter("nearest", "nearest")
+            local w, h = image:getDimensions()
+            pictures[path] = { image = image, w = w, h = h }
+        end
+    end)
+    return pictures[path] or nil
+end
+
 function autotile.draw(sheet, tileId, x, y, size)
     local scale = size / sheet.tile
     love.graphics.draw(sheet.image, sheet.quads[tileId], x, y, 0, scale, scale)

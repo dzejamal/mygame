@@ -235,6 +235,101 @@ end
 
 -- Sadece ekranda görünen hücreleri çizer. (left, top, width, height) = görünen
 -- dünya dikdörtgeni (piksel). Verilmezse bütün dünya çizilir.
+-- Üst resimler (ağaç tepesi): karakterlerin ve eşyaların ÜSTÜNE çizilir, karakter arkada kalır.
+-- Üst resim bloğun hücresine alt-ortasından oturur; 48x64 ise hücrenin 1 sol, 3 yukarı tarafına taşar.
+function world.drawTops(left, top, width, height)
+    local layer = world.layers.elevation
+    local c1, c2, r1, r2 = 1, world.cols, 1, world.rows
+    if left then
+        c1 = math.max(1, math.floor(left / world.size) + 1 - 2)
+        c2 = math.min(world.cols, math.floor((left + width) / world.size) + 1 + 2)
+        r1 = math.max(1, math.floor(top / world.size) + 1)
+        r2 = math.min(world.rows, math.floor((top + height) / world.size) + 1 + 4)
+    end
+    love.graphics.setColor(1, 1, 1)
+    for r = r1, r2 do
+        for c = c1, c2 do
+            local id = layer[r][c]
+            if id ~= 0 then
+                local block = blocks.list[id]
+                local picture = block.topSprite and autotile.picture(block.topSprite)
+                if picture then
+                    local scale = world.size / 16
+                    local x = (c - 1) * world.size - (picture.w / 16 - 1) / 2 * world.size
+                    local y = (r - 1) * world.size - (picture.h / 16 - 1) * world.size
+                    love.graphics.draw(picture.image, x, y, 0, scale, scale)
+                end
+            end
+        end
+    end
+end
+
+-- gölgeler: tüm katmanlardan SONRA çizilir (zemine ve kütüğün üstüne düşer); karakterler ve yapraklar bunun üstüne gelir.
+-- Yumuşak kenar: merkezi koyu, kenarı tamamen saydam bir daire Mesh'i (köşe alfa değerleri arasında GPU geçiş yapar),
+-- birim yarıçaplı bir kez kurulur, her gölge için elips olarak ölçeklenir.
+local shadowMesh
+local function getShadowMesh()
+    if shadowMesh == nil then
+        shadowMesh = false
+        pcall(function()
+            if love.graphics and love.graphics.newMesh then
+                local segments = 32
+                -- halkalar: (yarıçap, alfa). Yumuşak, çan eğrisine yakın düşüş
+                local rings = { { 0, 1.0 }, { 0.35, 0.9 }, { 0.6, 0.62 }, { 0.8, 0.28 }, { 1.0, 0 } }
+                local function vertex(ring, i)
+                    local angle = (i % segments) / segments * math.pi * 2
+                    local rad, alpha = ring[1], ring[2]
+                    return { math.cos(angle) * rad, math.sin(angle) * rad, 0, 0, 0, 0, 0, alpha }
+                end
+                local vertices = {}
+                for k = 1, #rings - 1 do
+                    local inner, outer = rings[k], rings[k + 1]
+                    for i = 0, segments - 1 do
+                        local a1, a2 = vertex(inner, i), vertex(inner, i + 1)
+                        local b1, b2 = vertex(outer, i), vertex(outer, i + 1)
+                        vertices[#vertices + 1] = a1
+                        vertices[#vertices + 1] = b1
+                        vertices[#vertices + 1] = b2
+                        vertices[#vertices + 1] = a1
+                        vertices[#vertices + 1] = b2
+                        vertices[#vertices + 1] = a2
+                    end
+                end
+                shadowMesh = love.graphics.newMesh(vertices, "triangles", "static")
+            end
+        end)
+    end
+    return shadowMesh or nil
+end
+
+local function drawShadows(c1, c2, r1, r2)
+    local mesh = getShadowMesh()
+    if not mesh and not (love.graphics and love.graphics.ellipse) then
+        return
+    end
+    local layer = world.layers.elevation
+    for r = r1, r2 do
+        for c = math.max(1, c1 - 2), math.min(world.cols, c2 + 2) do
+            local id = layer[r][c]
+            if id ~= 0 then
+                local sh = blocks.list[id].shadow
+                if sh then
+                    local cx = (c - 0.5) * world.size
+                    local cy = (r - 0.5 + sh.dy) * world.size
+                    local rx, ry = sh.width * world.size / 2, sh.height * world.size / 2
+                    if mesh then
+                        love.graphics.setColor(1, 1, 1, sh.alpha)
+                        love.graphics.draw(mesh, cx, cy, 0, rx, ry)
+                    else
+                        love.graphics.setColor(0, 0, 0, sh.alpha * 0.6)
+                        love.graphics.ellipse("fill", cx, cy, rx, ry)
+                    end
+                end
+            end
+        end
+    end
+end
+
 function world.draw(left, top, width, height)
     local c1, c2, r1, r2 = 1, world.cols, 1, world.rows
     if left then
@@ -261,7 +356,12 @@ function world.draw(left, top, width, height)
                     end
                     local block = blocks.list[id]
                     local sheet = block.tileset and autotile.sheet(block.tileset)
-                    if sheet then
+                    local picture = block.sprite and autotile.picture(block.sprite)
+                    if picture then
+                        love.graphics.setColor(shade, shade, shade)
+                        local scale = world.size / picture.w
+                        love.graphics.draw(picture.image, (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
+                    elseif sheet then
                         local same = function(rr, cc)
                             return not world.inBounds(rr, cc) or layer[rr][cc] == id
                         end
@@ -280,6 +380,8 @@ function world.draw(left, top, width, height)
             end
         end
     end
+    -- gölge en son: yere de, ağacın kütüğünün üstüne de düşer (karakterler ve yapraklar bunun üstüne çizilir)
+    drawShadows(c1, c2, r1, r2)
     love.graphics.setColor(1, 1, 1)
 end
 

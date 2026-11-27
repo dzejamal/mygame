@@ -357,6 +357,32 @@ function registry.station(...)
     registry.stations[d.name] = { title = d.title }
 end
 
+-- blok sprite ile çizilsin: sprite("tree", "Assets/Sprites/TreeBottom.png", "Assets/Sprites/TreeTop.png")
+--   alt resim = bloğun kendi hücresi (16x16). üst resim (isteğe bağlı) hücrenin ÜSTÜNE biner:
+--   alt-orta 16x16'sı bloğun hücresine oturur, geri kalanı yukarı ve yanlara taşar. Oyuncu üst resmin ARKASINDA kalır.
+function registry.sprite(blockName, bottomPath, topPath)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("sprite('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if type(bottomPath) ~= "string" then
+        fail("sprite('" .. blockName .. "'): alt resim yolu yazı olmalı")
+    end
+    block.sprite, block.topSprite = bottomPath, topPath
+end
+
+-- blok gölge düşürsün: shadow("tree", genişlik, yükseklik, koyuluk, aşağıKayma)   (ölçüler tile cinsinden; gölge bloğun altına, yere çizilir)
+function registry.shadow(blockName, width, height, alpha, dy)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("shadow('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if type(width) ~= "number" or type(height) ~= "number" or width <= 0 or height <= 0 then
+        fail("shadow('" .. blockName .. "'): genişlik ve yükseklik pozitif sayı olmalı")
+    end
+    block.shadow = { width = width, height = height, alpha = alpha or 0.3, dy = dy or 0 }
+end
+
 -- blok resimle çizilsin: tileset("grass", "Sprites/grass.png")  (4x4, 16 tile; komşulara göre otomatik seçilir)
 function registry.tileset(blockName, path)
     local block = registry.byName[blockName]
@@ -399,7 +425,7 @@ end
 
 -- doğal blok: (id, isim, renk, can, alet, düşen [, etiket])   elevation katmanı, katı, eşyası olmaz
 function registry.natural(...)
-    local d = readArgs({ "id", "name", "color", "health", "tool", "drop", "label" }, ...)
+    local d = readArgs({ "id", "name", "color", "health", "tool", "drop", "label", "placeable" }, ...)
     d.layer, d.solid = "elevation", true
     if d.health == nil or d.drop == nil then
         fail("doğal blok '" .. tostring(d.name) .. "' için can (health) ve düşen eşya (drop) yazmalısın")

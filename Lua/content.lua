@@ -263,11 +263,14 @@ ground( 117, "grass", "ground", { 0.25, 0.65, 0.25 }, 50,  "shovel", nil,  "gras
 ground( 217, "dirt",  "base",   { 0.55, 0.4, 0.25 })    -- can yok = kırılamaz
 R.tileset("grass", "Assets/Sprites/Grass.png")   -- grass artık resimle çizilir (komşulara göre köşe/kenar seçilir)
 ground( 417, "farmland", "ground", { 0.38, 0.25, 0.14 })   -- kürekle sürülmüş toprak (tohum buraya ekilir)
+R.tileset("farmland", "Assets/Sprites/FarmingGround.png")   -- Grass ile aynı 4x4 düzen: komşulara göre köşe/kenar seçilir
 ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand", "sand")   -- kırılınca sand düşer
 
 -- ---- 18 doğal bloklar --------------------------------------------------------------
 --       id   isim    renk                can  alet   düşen
-natural( 118, "tree", { 0.35, 0.2, 0.08 }, 50,  "axe", "wood")
+natural{ id = 118, name = "tree", color = { 0.35, 0.2, 0.08 }, health = 50, tool = "axe", drop = "wood", placeable = true }   -- tree eşyası da var, yere konabilir
+R.sprite("tree", "Assets/Sprites/TreeBottom.png", "Assets/Sprites/TreeTop.png")
+R.shadow("tree", 3.2, 1.5, 0.35, 0.2)   -- gövdeyi ortalar, yanlara taşar; (genişlik, yükseklik: tile, koyuluk, aşağı kayma: tile)
 
 -- İŞLEVLİ BLOKLAR: door/chest(id, isim, renk, can, alet, etiket [, stack]); campfire/lamp(... , stack, ışıkYarıçapı)
 door(628,     "door",         { 0.55, 0.38, 0.2 },  40, "axe", "door", 16)
@@ -332,7 +335,8 @@ kit("stone_axe")
 kit("stone_sword")
 kit("stone_shovel")
 kit("stone_wall", 16)
-kit("grass", 64, 8)           -- yeni haritada çimen koyma denemesi için
+kit("grass", 64, 8)
+kit("tree", 16, 7)          -- ağaç koyma denemesi için
 
 -- ====================================================================================
 -- TARİFLER
