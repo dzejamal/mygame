@@ -84,4 +84,48 @@ function autotile.draw(sheet, tileId, x, y, size)
     love.graphics.draw(sheet.image, sheet.quads[tileId], x, y, 0, scale, scale)
 end
 
+-- ---- duvar resmi (StoneWall.png): soldan sağa 4 parça, hepsi aynı boyda, parça = 1 tile genişlik x (1 + üst taşma) yükseklik ----
+--   1 = tek blok, 2 = soldan uç (sağında komşu var), 3 = ortadaki, 4 = sağdan uç (solunda komşu var)
+-- Her parçanın ALT kare kısmı bloğun kendi hücresine oturur; geri kalanı (üst) yukarıdaki hücreye taşar.
+local wallSheets = {}
+
+function autotile.wallSheet(path)
+    local cached = wallSheets[path]
+    if cached ~= nil then
+        return cached or nil
+    end
+    wallSheets[path] = false
+    pcall(function()
+        if love.graphics and love.graphics.newImage and love.graphics.newQuad
+            and love.filesystem.getInfo(path) then
+            local image = love.graphics.newImage(path)
+            image:setFilter("nearest", "nearest")
+            local iw, ih = image:getDimensions()
+            local fw = math.floor(iw / 4)           -- parça genişliği = tile genişliği (piksel)
+            local topH = ih - fw                    -- yukarı taşan kısmın yüksekliği
+            local bottom, top = {}, {}
+            for i = 1, 4 do
+                bottom[i] = love.graphics.newQuad((i - 1) * fw, topH, fw, fw, iw, ih)
+                if topH > 0 then
+                    top[i] = love.graphics.newQuad((i - 1) * fw, 0, fw, topH, iw, ih)
+                end
+            end
+            wallSheets[path] = { image = image, bottom = bottom, top = top, fw = fw, topH = topH }
+        end
+    end)
+    return wallSheets[path] or nil
+end
+
+-- soldaki / sağdaki komşuya göre parça numarası (1..4)
+function autotile.wallPiece(hasLeft, hasRight)
+    if hasLeft and hasRight then
+        return 3
+    elseif hasRight then
+        return 2
+    elseif hasLeft then
+        return 4
+    end
+    return 1
+end
+
 return autotile

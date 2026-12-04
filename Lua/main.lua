@@ -70,6 +70,7 @@ local function startGame(role, nickname, third)
         print("map: " .. third)
         game.players = data.players
     end
+    world.startGround = "grass"     -- yeni harita: her yer çimen (eski save kendi zeminini üstüne yazar)
     world.load()
     if data then
         world.generate()                 -- yeni/genişleyen alanları doldur, save üstüne yazar
@@ -111,6 +112,7 @@ local function startGame(role, nickname, third)
     game.onChest = network.sendChest
     game.onFurnace = network.sendFurnace
     playing = true
+    world.fxEnabled = true      -- ağaç devrilme efekti oyun başlayınca açılır
     return true
 end
 
@@ -206,6 +208,7 @@ function love.update(dt)
         menu.update(dt)
         return
     end
+    world.updateFx(dt)
     -- sol tık basılıysa (ve arayüzün üstünde değilse) mouse'un altındaki hücreyi kır
     local mx, my = love.mouse.getPosition()
     local mining = love.mouse.isDown(1) and not ui.overUi(mx, my)

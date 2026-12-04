@@ -549,7 +549,7 @@ function game.shoot(name, r, c)
 end
 
 -- ================================================================ TARIM
-game.crops = {}            -- ["r,c"] = { seed, planted (gece sayısı), stage 1-3 }   (client'ta sadece seed + stage)
+game.crops = {}            -- ["r,c"] = { seed, planted (gece sayısı), stage 1-4 }   (client'ta sadece seed + stage)
 game.onCrop = nil          -- function(r, c, seed, stage)   stage 0 = kalktı
 
 local function ckey(r, c)
@@ -560,11 +560,10 @@ local function stageOf(crop)
     local need = items.list[crop.seed].days
     local passed = game.nights - crop.planted
     if passed >= need then
-        return 3
-    elseif passed >= need / 2 then
-        return 2
+        return 4
     end
-    return 1
+    -- 4 aşama: 1 = ekildi ... 4 = olgun (gün sayısına eşit bölünür)
+    return 1 + math.floor(math.max(0, passed) / need * 3)
 end
 
 local function setStage(r, c, crop, stage)
@@ -636,7 +635,7 @@ function game.harvest(name, m)
     end
     local x, y = (m.c - 0.5) * world.size, (m.r - 0.5) * world.size
     local rule = registry.cropOf[crop.seed]
-    if stageOf(crop) >= 3 then
+    if stageOf(crop) >= 4 then
         game.spawnDrop(rule.plant, math.random(rule.min, rule.max), x, y)
         game.spawnDrop(crop.seed, math.random(1, 2), x + 6, y + 4)
     else
@@ -1179,6 +1178,32 @@ end
 -- çalı (bush) kırılınca ara sıra rastgele bir tohum da düşer
 game.bushSeeds = { "wheat_seed", "carrot_seed", "potato_seed", "herb_seed", "sugarcane_seed" }
 game.bushSeedChance = 0.45
+-- ağaç kırana ters yöne devrilir: hücreye en yakın oyuncu soldaysa sağa, sağdaysa sola
+world.coverRects = function()
+    local list = {}
+    for name, p in pairs(game.players) do
+        if game.online[name] and not game.isDead(name) then
+            list[#list + 1] = { x = p.x, y = p.y, w = 32, h = 32 }
+        end
+    end
+    return list
+end
+
+world.fallDirection = function(r, c)
+    local cx = (c - 0.5) * world.size
+    local best, bestD = nil, math.huge
+    for _, p in pairs(game.players) do
+        local d = (p.x + 16 - cx) ^ 2 + (p.y + 16 - (r - 0.5) * world.size) ^ 2
+        if d < bestD then
+            best, bestD = p, d
+        end
+    end
+    if best and best.x + 16 > cx then
+        return -1
+    end
+    return 1
+end
+
 game.onBlockBroken = function(block, r, c)
     if block.name == "bush" and math.random() < game.bushSeedChance then
         game.spawnDrop(game.bushSeeds[math.random(1, #game.bushSeeds)], 1,
@@ -1415,13 +1440,27 @@ function game.interact(name, r, c)
     local slot = p.slots[p.selected]
     local item = slot.item and items.list[slot.item]
 
-    -- göle sağ tık: su iç / kovayı doldur
+    -- suya sağ tık: boş kova suyu alır (su yerden kalkar), olta balık tutar, yoksa su içer
     local lake = blocks.byName["lake"].id
-    if world.layers.elevation[r][c] == lake and game.inReach(p, r, c) then
+    local pool = blocks.byName["waterpool"].id
+    local isPool = world.layers.ground[r][c] == pool
+    if (isPool or world.layers.elevation[r][c] == lake) and game.inReach(p, r, c) then
         needsOf(p)
         if item and item.name == "bucket" then
-            game.giveOrDrop(name, "water", 1)
+            local layerName = isPool and "ground" or "elevation"
+            world.set(layerName, r, c, 0)
+            if game.onChange then
+                game.onChange(layerName, r, c, 0)
+            end
+            slot.item = "waterbucket"
+            slot.count = 1
+            if game.onInventory then
+                game.onInventory(name)
+            end
             return true
+        end
+        if item and item.name == "waterbucket" then
+            return false
         end
         if item and item.type == "fishingrod" then
             if (game.fishCd[name] or 0) > 0 then
@@ -1440,6 +1479,22 @@ function game.interact(name, r, c)
         p.water = math.min(100, p.water + game.lakeDrink)
         game.onNeeds(name)
         return true
+    end
+    -- dolu kova: boş bir hücreye su koyar, kova boşalır
+    if item and item.name == "waterbucket" then
+        if game.inReach(p, r, c) and world.layers.elevation[r][c] == 0 and not game.crops[ckey(r, c)] then
+            world.set("ground", r, c, pool)
+            if game.onChange then
+                game.onChange("ground", r, c, pool)
+            end
+            slot.item = "bucket"
+            slot.count = 1
+            if game.onInventory then
+                game.onInventory(name)
+            end
+            return true
+        end
+        return false
     end
     if item and item.name == "water" then
         needsOf(p)
@@ -1579,8 +1634,7 @@ end
 
 -- client: her kare (host'ta game.update zaten çalışıyor)
 -- Hosttan saniyede 20 kez konum gelir. Diğer oyuncular hedefe yumuşakça yaklaşır; kendi oyuncum ise
--- gecikme hissedilmesin diye aynı hız/çarpışma kuralıyla hemen yürütülür (tahmin), host'la fark büyürse düzeltilir.
-game.snapDistance = 150      -- tahminle host arasında bu kadar fark olursa host'un konumuna ışınlan
+-- (Tahmin sistemi kaldırıldı: kendi oyuncum da hostun konumunu yumuşakça izler.)
 function game.clientUpdate(dt)
     game.clock = game.clock + dt
     if game.clock >= game.dayLength then
@@ -1593,38 +1647,15 @@ function game.clientUpdate(dt)
             z.y = z.y + (z.ty - z.y) * f
         end
     end
+    -- tüm oyuncular (ben dahil) hostun gönderdiği konuma yumuşakça yaklaşır; hareket/çarpışma yalnız hostta hesaplanır
     local fp = 1 - math.exp(-14 * dt)
-    for name, p in pairs(game.players) do
+    for _, p in pairs(game.players) do
         if p.tx then
             local ex, ey = p.tx - p.x, p.ty - p.y
-            if name == game.me then
-                local v = game.vitals[name]
-                local k = game.myKeys
-                local moving = k and (k.w + k.s + k.a + k.d) > 0 and not (v and v.dead) and not game.hud.sleeping
-                if moving then
-                    local dx = (k.d - k.a) * game.speed * dt
-                    local dy = (k.s - k.w) * game.speed * dt
-                    if not world.isBlocked(p.x + dx, p.y, 32, 32) then
-                        p.x = p.x + dx
-                    end
-                    if not world.isBlocked(p.x, p.y + dy, 32, 32) then
-                        p.y = p.y + dy
-                    end
-                    if ex * ex + ey * ey > game.snapDistance ^ 2 then
-                        p.x, p.y = p.tx, p.ty
-                    end
-                else
-                    p.x, p.y = p.x + ex * fp, p.y + ey * fp
-                    if ex * ex + ey * ey > game.snapDistance ^ 2 then
-                        p.x, p.y = p.tx, p.ty
-                    end
-                end
+            if ex * ex + ey * ey > 200 * 200 then
+                p.x, p.y = p.tx, p.ty
             else
-                if ex * ex + ey * ey > 200 * 200 then
-                    p.x, p.y = p.tx, p.ty
-                else
-                    p.x, p.y = p.x + ex * fp, p.y + ey * fp
-                end
+                p.x, p.y = p.x + ex * fp, p.y + ey * fp
             end
         end
     end
@@ -1634,6 +1665,88 @@ end
 game.shots = {}            -- görsel mermi izleri
 function game.addShot(x1, y1, x2, y2)
     game.shots[#game.shots + 1] = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, life = 0.12 }
+end
+
+-- ZOMBİ ANİMASYONU: Assets/Sprites/Zombie*.png, her biri soldan sağa 6 adet 32x32 kare.
+-- Gövde karenin ortasında ~20 px; oyunda 2 kat büyür (20 px -> 40 px), 32x32'lik hücreden biraz taşar.
+-- Sol yön = Right resminin aynası. Dosya yoksa eski kırmızı gözlü kutuya düşer.
+game.zombieScale = 2
+game.zombieOffsetY = -4          -- çizimi hücreye göre yukarı/aşağı kaydır (piksel)
+local ZFILES = {
+    DownIdle = "ZombieDownIdle", DownWalk = "ZombieDownWalk", UpIdle = "ZombieUpIdle", UpWalk = "ZombieUpWalk",
+    RightIdle = "ZombieRightIdle", RightWalk = "ZombieRightWalk", Death = "ZombieDeath",
+}
+local zsheets
+local function zombieSheet(name)
+    if zsheets == nil then
+        zsheets = {}
+        for key, file in pairs(ZFILES) do
+            zsheets[key] = false
+            pcall(function()
+                local path = "Assets/Sprites/" .. file .. ".png"
+                if love.graphics and love.graphics.newImage and love.graphics.newQuad and love.filesystem.getInfo(path) then
+                    local image = love.graphics.newImage(path)
+                    image:setFilter("nearest", "nearest")
+                    local iw, ih = image:getDimensions()
+                    local quads = {}
+                    for i = 1, 6 do
+                        quads[i] = love.graphics.newQuad((i - 1) * 32, 0, 32, 32, iw, ih)
+                    end
+                    zsheets[key] = { image = image, quads = quads }
+                end
+            end)
+        end
+    end
+    return zsheets[name] or nil
+end
+
+game.zombieAnim = {}     -- [id] = { x, y, dir ("Down"/"Up"/"Right"), flip, moveT, t }
+game.zombieDeaths = {}   -- biten zombilerin ölüm animasyonu: { x, y, flip, t }
+local lastAnimTime
+local function animDelta()
+    local now = love.timer and love.timer.getTime and love.timer.getTime() or 0
+    local dt = lastAnimTime and (now - lastAnimTime) or 0
+    lastAnimTime = now
+    if dt < 0 or dt > 0.25 then dt = 0 end
+    return dt
+end
+
+local function drawZombieFrame(sheetName, frame, cx, cy, flip, alpha)
+    local sheet = zombieSheet(sheetName)
+    if not sheet then return false end
+    local g = love.graphics
+    local sc = game.zombieScale
+    g.setColor(1, 1, 1, alpha or 1)
+    -- merkez (cx, cy) etrafında 32*sc kare; flip = sola bakış (aynalı)
+    local half = 16 * sc
+    g.draw(sheet.image, sheet.quads[frame], cx + (flip and half or -half), cy - half + game.zombieOffsetY, 0, flip and -sc or sc, sc)
+    return true
+end
+
+-- ekim resim şeridi: 4 adet 16x16 (soldan sağa). Yoksa / yüklenemezse renkli kutulara düşer.
+local cropSheets = {}
+local function cropSheet(seed)
+    local cached = cropSheets[seed]
+    if cached ~= nil then
+        return cached or nil
+    end
+    cropSheets[seed] = false
+    local path = registry.cropSprites and registry.cropSprites[seed]
+    if path then
+        pcall(function()
+            if love.graphics and love.graphics.newImage and love.graphics.newQuad and love.filesystem.getInfo(path) then
+                local image = love.graphics.newImage(path)
+                image:setFilter("nearest", "nearest")
+                local iw, ih = image:getDimensions()
+                local quads = {}
+                for i = 1, 4 do
+                    quads[i] = love.graphics.newQuad((i - 1) * 16, 0, 16, 16, iw, ih)
+                end
+                cropSheets[seed] = { image = image, quads = quads }
+            end
+        end)
+    end
+    return cropSheets[seed] or nil
 end
 
 function game.drawLife(ox, oy, w, h)
@@ -1648,16 +1761,25 @@ function game.drawLife(ox, oy, w, h)
             local rule = registry.cropOf[crop.seed]
             local col = items.list[rule.plant].color
             local s = crop.stage
-            g.setColor(0.2, 0.55, 0.2)
-            g.rectangle("fill", x + 16 - 2 - s * 2, y + 28 - s * 6 - 4, 4 + s * 4, s * 6 + 2)
-            if s >= 3 then
-                g.setColor(col[1], col[2], col[3])
-                g.rectangle("fill", x + 9, y + 6, 14, 8)
+            local sheet = cropSheet(crop.seed)
+            if sheet then
+                g.setColor(1, 1, 1)
+                local scale = world.size / 16
+                g.draw(sheet.image, sheet.quads[math.max(1, math.min(4, s))], x, y, 0, scale, scale)
+            else
+                g.setColor(0.2, 0.55, 0.2)
+                g.rectangle("fill", x + 16 - 2 - s * 1.5, y + 28 - s * 4.5 - 4, 4 + s * 3, s * 4.5 + 2)
+                if s >= 4 then
+                    g.setColor(col[1], col[2], col[3])
+                    g.rectangle("fill", x + 9, y + 6, 14, 8)
+                end
             end
         end
     end
     -- zombiler
-    for _, z in pairs(game.zombies) do
+    local adt = animDelta()
+    for _, an in pairs(game.zombieAnim) do an.seen = false end
+    for id, z in pairs(game.zombies) do
         local animal = z.kind and game.animalKinds[z.kind]
         local maxHp = animal and animal.hp or game.zombieHp
         if animal then
@@ -1669,11 +1791,33 @@ function game.drawLife(ox, oy, w, h)
             g.rectangle("fill", z.x + off + 3, z.y + off + 4, 3, 3)
             g.rectangle("fill", z.x + off + sz - 6, z.y + off + 4, 3, 3)
         else
-            g.setColor(0.25, 0.55, 0.25)
-            g.rectangle("fill", z.x + 2, z.y + 2, 28, 28)
-            g.setColor(0.8, 0.1, 0.1)
-            g.rectangle("fill", z.x + 7, z.y + 9, 5, 5)
-            g.rectangle("fill", z.x + 20, z.y + 9, 5, 5)
+            local an = game.zombieAnim[id]
+            if an == nil then
+                an = { x = z.x, y = z.y, dir = "Down", flip = false, moveT = 0, t = math.random() * 3 }
+                game.zombieAnim[id] = an
+            end
+            local mx, my = z.x - an.x, z.y - an.y
+            an.x, an.y = z.x, z.y
+            if math.abs(mx) + math.abs(my) > 0.05 then
+                an.moveT = 0.18
+                if math.abs(mx) >= math.abs(my) then
+                    an.dir, an.flip = "Right", mx < 0
+                else
+                    an.dir, an.flip = (my > 0) and "Down" or "Up", false
+                end
+            end
+            an.t = an.t + adt
+            an.moveT = math.max(0, an.moveT - adt)
+            an.seen = true
+            local moving = an.moveT > 0
+            local frame = math.floor(an.t * (moving and 10 or 5)) % 6 + 1
+            if not drawZombieFrame(an.dir .. (moving and "Walk" or "Idle"), frame, z.x + 16, z.y + 16, an.flip) then
+                g.setColor(0.25, 0.55, 0.25)
+                g.rectangle("fill", z.x + 2, z.y + 2, 28, 28)
+                g.setColor(0.8, 0.1, 0.1)
+                g.rectangle("fill", z.x + 7, z.y + 9, 5, 5)
+                g.rectangle("fill", z.x + 20, z.y + 9, 5, 5)
+            end
         end
         if z.hp and z.hp < maxHp then
             g.setColor(0, 0, 0, 0.7)
@@ -1682,6 +1826,29 @@ function game.drawLife(ox, oy, w, h)
             g.rectangle("fill", z.x + 1, z.y - 6, 30 * math.max(0, z.hp) / maxHp, 3)
         end
     end
+    -- artık listede olmayan zombiler öldü: son konumlarında ölüm animasyonu oynat
+    for id, an in pairs(game.zombieAnim) do
+        if not an.seen then
+            if zombieSheet("Death") then
+                game.zombieDeaths[#game.zombieDeaths + 1] = { x = an.x, y = an.y, flip = an.flip, t = 0 }
+                if #game.zombieDeaths > 30 then table.remove(game.zombieDeaths, 1) end
+            end
+            game.zombieAnim[id] = nil
+        end
+    end
+    for i = #game.zombieDeaths, 1, -1 do
+        local d = game.zombieDeaths[i]
+        d.t = d.t + adt
+        local frame = math.min(6, math.floor(d.t * 9) + 1)       -- 6 kare ~0.67 sn
+        local fade = 1
+        if d.t > 1.4 then fade = 1 - (d.t - 1.4) / 0.8 end        -- sonra yumuşakça silinir
+        if fade <= 0 then
+            table.remove(game.zombieDeaths, i)
+        else
+            drawZombieFrame("Death", frame, d.x + 16, d.y + 16, d.flip, fade)
+        end
+    end
+    g.setColor(1, 1, 1)
     -- mermi izleri
     for i = #game.shots, 1, -1 do
         local s = game.shots[i]
@@ -1704,9 +1871,16 @@ end
 -- Her köşenin karanlığı = gece karanlığı x (1 - o noktadaki ışık). Işık lamba/ateş/oyuncu çevresinde
 -- smoothstep ile yumuşakça söner; ışığın ortası tamamen şeffaf kalır (gündüz nasıl görünüyorsa öyle).
 -- Canvas/shader/imageData gerekmez, sadece love.graphics.newMesh.
-game.nightColor = { 0.02, 0.03, 0.12 }     -- karanlığın rengi
-game.nightAlpha = 0.85                     -- tam gecede ışıksız yerin karartma gücü (1 = simsiyah)
-game.playerLight = 120                     -- oyuncunun kendi ışığı (piksel yarıçap); 0 = kapalı
+-- gece güneş yok: ağaç gölgeleri akşam yavaşça kaybolur, şafakta geri gelir
+game.shadowNightMin = 0.5     -- tam gecede gölge gücü (0 = hiç gölge yok, 1 = gündüzle aynı)
+world.shadowStrength = function()
+    return 1 - game.darkness() * (1 - game.shadowNightMin)
+end
+game.nightColor = { 0, 0, 0 }     -- karanlığın rengi
+game.nightAlpha = 1                     -- tam gecede ekran kenarındaki karartma gücü (1 = simsiyah)
+game.playerLight = 0                       -- oyuncunun kendi ışığı (piksel yarıçap); 0 = kapalı (gece artık ekran ortasından kenara koyulaşıyor)
+game.nightCenter = 0.9                    -- gecede EKRAN ORTASINDAKİ karartma (nightAlpha'nın oranı): 0 = ortası tam aydınlık, 1 = kenarla aynı koyu
+game.nightVignette = 0.25                  -- kararmanın ekran kenarına doğru yayılma mesafesi (büyük = daha geç/yumuşak koyulaşır)
 game.lightStep = 20                        -- ağ hücresi (piksel): küçük = daha pürüzsüz, daha yavaş
 
 local mesh, meshCols, meshRows, meshStep, meshBroken = nil, 0, 0, 0, false
@@ -1793,8 +1967,15 @@ function game.drawNight(ox, oy, w, h)
                     if level > 1 then
                         level = 1
                     end
+                    -- ekran ortasından kenarlara doğru koyulaşma (gece görüş alanı)
+                    -- iki eksende de AYNI ölçü (piksel): tam daire. (Eskiden w ve h'ye ayrı bölündüğü için ekran gibi oval çıkıyordu)
+                    local dx, dy = x - ox - w / 2, y - oy - h / 2
+                    local d = math.sqrt(dx * dx + dy * dy) / (((w + h) / 4) * game.nightVignette)
+                    if d > 1 then d = 1 end
+                    local edge = d * d * (3 - 2 * d)
+                    local factor = game.nightCenter + (1 - game.nightCenter) * edge
                     n = n + 1
-                    verts[n] = { x, y, 0, 0, nc[1], nc[2], nc[3], maxA * (1 - level) }
+                    verts[n] = { x, y, 0, 0, nc[1], nc[2], nc[3], maxA * factor * (1 - level) }
                 end
             end
             mesh:setVertices(verts)

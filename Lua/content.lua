@@ -131,6 +131,7 @@ scissors(109, "scissors",        10, 150, { 0.8, 0.8, 0.85 },  "scis")
 wateringcan( 110, "simple_wateringcan",   10,   10,  { 0.5, 0.6, 0.75 },   "wcan")
 wateringcan( 210, "advanced_wateringcan", 25,   25,  { 0.45, 0.6, 0.85 },  "wcan")
 bucket(      111, "bucket",               200,  8,   { 0.6, 0.62, 0.68 },  "bckt")
+bucket(      211, "waterbucket",          200,  8,   { 0.3, 0.5, 0.9 },    "wbkt")   -- dolu kova: sağ tıkla yere su koyar
 --           id   isim                   dayan. şans(%) renk               etiket
 fishingrod(  112, "simple_fishingrod",    100,  30,  { 0.6, 0.45, 0.25 },  "rod")
 fishingrod(  212, "advanced_fishingrod",  200,  50,  { 0.5, 0.5, 0.55 },   "rod")
@@ -149,7 +150,7 @@ meleeweapon( 813, "baseball_bat",   18,       150,   { 0.7, 0.5, 0.3 },    "bat"
 -- ---- 14 tohumlar, 15 bitkiler (ekim sistemi sonra; şimdilik eşya olarak var) ---------
 --    id   isim             gün renk                 etiket
 seed( 114, "wheat_seed",     3, { 0.85, 0.8, 0.4 },  "wsed")
-seed( 214, "carrot_seed",    2, { 0.9, 0.5, 0.2 },   "csed")
+seed( 214, "carrot_seed",    4, { 0.9, 0.5, 0.2 },   "csed")
 seed( 314, "potato_seed",    3, { 0.7, 0.6, 0.35 },  "psed")
 seed( 414, "herb_seed",      2, { 0.3, 0.6, 0.3 },   "hsed")
 seed( 514, "sugarcane_seed", 2, { 0.7, 0.85, 0.5 },  "ssed")
@@ -162,6 +163,8 @@ plant(415, "sugarcane", { 0.6, 0.85, 0.45 }, "scan")
 -- Kürekle toprağa sağ tık = farmland olur; elinde tohumla farmland'e sağ tık = ekilir; olgunken sol tık = hasat.
 crop("wheat_seed",     "wheat",     2, 4)
 crop("carrot_seed",    "carrot",    2, 3)
+-- ekim resmi: soldan sağa 4 adet 16x16 büyüme aşaması (1 = yeni ekilmiş, 4 = olgun)
+R.cropSprite("carrot_seed", "Assets/Sprites/Carrot.png")
 crop("potato_seed",    "potato",    2, 4)
 crop("herb_seed",      "herbs",     1, 3)
 crop("sugarcane_seed", "sugarcane", 2, 3)
@@ -256,11 +259,12 @@ wall( 216, "wood_wall",  { 0.5, 0.33, 0.15 }, 40,  "axe",     nil,   "wwal")
 wall( 316, "iron_wall",  { 0.72, 0.72, 0.76 }, 160, "pickaxe", nil,   "iwal")
 wall( 416, "steel_wall", { 0.48, 0.52, 0.6 }, 300, "pickaxe", nil,   "swal")
 wall( 516, "glass_block", { 0.75, 0.9, 0.95 }, 20,  "pickaxe", nil,   "glas")
-
+R.wallSprite("stone_wall", "Assets/Sprites/StoneWall.png")   -- duvar resmi: 4 parça yan yana (tek | sol uç | orta | sağ uç); alt kare hücreye oturur, üst kısım üstteki tile'a taşar ve karakterin üstüne çizilir
 -- ---- 17 zeminler -------------------------------------------------------------------
 --      id   isim     katman    renk                  can  alet      düşen etiket
 ground( 117, "grass", "ground", { 0.25, 0.65, 0.25 }, 50,  "shovel", nil,  "gras")
 ground( 217, "dirt",  "base",   { 0.55, 0.4, 0.25 })    -- can yok = kırılamaz
+R.tileset("dirt", "Assets/Sprites/Dirt.png")   -- toprak artık resimle çizilir (Grass ile aynı 4x4 düzen); suya komşu olanlar Dirt-Water.png ile çizilir
 R.tileset("grass", "Assets/Sprites/Grass.png")   -- grass artık resimle çizilir (komşulara göre köşe/kenar seçilir)
 ground( 417, "farmland", "ground", { 0.38, 0.25, 0.14 })   -- kürekle sürülmüş toprak (tohum buraya ekilir)
 R.tileset("farmland", "Assets/Sprites/FarmingGround.png")   -- Grass ile aynı 4x4 düzen: komşulara göre köşe/kenar seçilir
@@ -269,18 +273,22 @@ ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand",
 -- ---- 18 doğal bloklar --------------------------------------------------------------
 --       id   isim    renk                can  alet   düşen
 natural{ id = 118, name = "tree", color = { 0.35, 0.2, 0.08 }, health = 50, tool = "axe", drop = "wood", placeable = true }   -- tree eşyası da var, yere konabilir
-R.sprite("tree", "Assets/Sprites/TreeBottom.png", "Assets/Sprites/TreeTop.png")
-R.shadow("tree", 3.2, 1.5, 0.35, 0.2)   -- gövdeyi ortalar, yanlara taşar; (genişlik, yükseklik: tile, koyuluk, aşağı kayma: tile)
+R.sprite("tree", "Assets/Sprites/TreeBottom.png", "Assets/Sprites/TreeTop.png", "Assets/Sprites/TreeTopFall.png")
+R.shadow("tree", 2.4, 1.2, 0.45, 0.2)   -- gövdeyi ortalar, yanlara taşar; (genişlik, yükseklik: tile, koyuluk, aşağı kayma: tile)
 
 -- İŞLEVLİ BLOKLAR: door/chest(id, isim, renk, can, alet, etiket [, stack]); campfire/lamp(... , stack, ışıkYarıçapı)
 door(628,     "door",         { 0.55, 0.38, 0.2 },  40, "axe", "door", 16)
 chest(728,    "chest",        { 0.6, 0.4, 0.15 },   50, "axe", "chst", 16)
 campfire(828, "campfire",     { 0.9, 0.5, 0.15 },   20, "shovel", "camp", 16, 170)
 bed(928,      "bed",          { 0.75, 0.3, 0.3 },   30, "axe", "bed", 4)   -- sağ tık: yeniden doğma noktası; gece uyuyunca sabah olur
--- göl: suya sağ tık = su iç, elinde kova varsa su doldurur. Geçilemez, kırılamaz.
+-- göl: suya sağ tık = su iç, elinde kova varsa su doldurur. Üstünden geçilir (solid değil), kırılamaz.
 -- mezar: oyuncu ölünce eşyaları burada kalır. Kırılamaz, üstünden geçilir. Sahibi sol tıklayınca eşyalar aynı slotlara döner.
 block { id = 90002, name = "grave", layer = "elevation", color = { 0.5, 0.5, 0.55 }, solid = false }
-block { id = 90001, name = "lake", layer = "elevation", color = { 0.2, 0.4, 0.8 }, solid = true }
+-- su (zemin katmanı, dirtin üstünde): Water.png, Grass ile aynı 4x4 düzen. Üstünden geçilir.
+-- Boş kovayla sağ tık = suyu alır (yerdeki su gider), dolu kovayla sağ tık = yere su koyar.
+block { id = 90003, name = "waterpool", layer = "ground", color = { 0.2, 0.4, 0.8 }, solid = false }
+R.tileset("waterpool", "Assets/Sprites/Water.png")
+block { id = 90001, name = "lake", layer = "elevation", color = { 0.2, 0.4, 0.8 }, solid = false }
 lamp(127,     "electriclamp", { 1.0, 0.95, 0.6 },   30, "pickaxe", "lamp", 8, 230)
 lamp(327,     "lantern",      { 0.95, 0.75, 0.3 },  20, "pickaxe", "lntr", 4, 150)
 lamp(427,     "streetlamp",   { 0.8, 0.8, 0.5 },    40, "pickaxe", "stlp", 4, 280)
@@ -330,10 +338,12 @@ veinspawn("rock",           3, 90, 45, 2, 4)
 veinspawn("bush",           3, 90, 55, 2, 5)
 
 -- ---- başlangıç eşyaları (slot 1'den başlayarak) ------------------------------------
-kit("stone_pickaxe")
-kit("stone_axe")
-kit("stone_sword")
-kit("stone_shovel")
+kit("titanium_pickaxe")
+kit("titanium_axe")
+kit("titanium_sword")
+kit("titanium_shovel")
+kit("titanium_hammer")
+kit("carrot_seed", 16, 6)
 kit("stone_wall", 16)
 kit("grass", 64, 8)
 kit("tree", 16, 7)          -- ağaç koyma denemesi için

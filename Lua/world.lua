@@ -127,9 +127,9 @@ function world.placeVeins()
     end
 end
 
--- göller: boş elevation hücrelerine rastgele yürüyüşle 15-40 hücrelik su kütleleri
+-- göller: zemin (ground) katmanında 15-40 hücrelik su kütleleri (rastgele yürüyüş). Dirtin üstünde durur.
 function world.placeLakes(count)
-    local lake = blocks.byName["lake"].id
+    local pool = blocks.byName["waterpool"].id
     local sr, sc = world.spawnCell()
     for _ = 1, count do
         for _ = 1, 60 do
@@ -139,7 +139,7 @@ function world.placeLakes(count)
                 for _ = 1, math.random(15, 40) do
                     if world.inBounds(rr, cc) and world.layers.elevation[rr][cc] == 0
                         and math.sqrt((rr - sr) ^ 2 + (cc - sc) ^ 2) >= 8 then
-                        world.layers.elevation[rr][cc] = lake
+                        world.layers.ground[rr][cc] = pool
                     end
                     local dir = math.random(1, 4)
                     if dir == 1 then rr = rr + 1 elseif dir == 2 then rr = rr - 1
@@ -159,8 +159,84 @@ function world.get(layer, r, c)
     return world.layers[layer][r][c]
 end
 
+-- ---- AĞAÇ DEVRİLME EFEKTİ (sadece görüntü; blok mantıksal olarak hemen kalkar, çarpışma ve düşen eşyalar etkilenmez) ----
+-- world.fxEnabled: oyun başlayınca main açar (harita yüklerken / testlerde animasyon çıkmasın)
+-- world.fallDirection(r, c): -1 sola, 1 sağa devrilir; game kırana göre belirler (varsayılan: sağa)
+world.fxEnabled = false
+local getShadowMesh, drawOneShadow       -- aşağıda tanımlanır (gölge çizimi, efekt de kullanır)
+world.fallDirection = function() return 1 end
+world.fx = {}
+local fadeDt = 1 / 60
+local FALL, BOUNCE, HOLD, FADE = 0.85, 0.28, 0.35, 0.95
+local MAX_FX = 40
+
+local function spawnFall(r, c, block)
+    if #world.fx >= MAX_FX then
+        table.remove(world.fx, 1)
+    end
+    local dir = world.fallDirection(r, c) or 1
+    world.fx[#world.fx + 1] = { r = r, c = c, block = block, dir = dir >= 0 and 1 or -1, t = 0, leaves = nil }
+end
+
+function world.updateFx(dt)
+    fadeDt = dt
+    for i = #world.fx, 1, -1 do
+        local fx = world.fx[i]
+        fx.t = fx.t + dt
+        -- yere çarpınca yapraklar saçılır
+        if fx.t >= FALL and fx.leaves == nil then
+            fx.leaves = {}
+            for k = 1, 12 do
+                local a = math.random() * math.pi * 2
+                local sp = 25 + math.random() * 70
+                fx.leaves[k] = { x = 0, y = 0, vx = math.cos(a) * sp, vy = math.sin(a) * sp * 0.5 - 20, size = 2 + math.random() * 2 }
+            end
+        end
+        if fx.leaves then
+            for _, l in ipairs(fx.leaves) do
+                l.x, l.y = l.x + l.vx * dt, l.y + l.vy * dt
+                l.vy = l.vy + 90 * dt
+                l.vx = l.vx * (1 - math.min(1, 2.5 * dt))
+            end
+        end
+        if fx.t >= FALL + BOUNCE + HOLD + FADE then
+            table.remove(world.fx, i)
+        end
+    end
+end
+
+-- devrilme açısı (radyan, işaretsiz) ve saydamlık, zamana göre
+local function fallPose(t)
+    local target = math.pi / 2
+    local angle, alpha
+    if t < FALL then
+        local u = t / FALL
+        angle = target * u * u                          -- yerçekimi gibi hızlanarak devrilir
+    elseif t < FALL + BOUNCE then
+        local u = (t - FALL) / BOUNCE
+        angle = target - math.sin(u * math.pi) * (1 - u) * 0.14   -- yere çarpıp hafif seker
+    else
+        angle = target
+    end
+    local fadeStart = FALL + BOUNCE + HOLD
+    if t < fadeStart then
+        alpha = 1
+    else
+        local u = math.min(1, (t - fadeStart) / FADE)
+        alpha = 1 - u * u * (3 - 2 * u)                 -- smoothstep: yumuşak kaybolma
+    end
+    return angle, alpha
+end
+world.fallPose = fallPose
+
 function world.set(layer, r, c, id)
     if world.layers[layer] and world.inBounds(r, c) then
+        if world.fxEnabled and layer == "elevation" and id == 0 then
+            local old = world.layers[layer][r][c]
+            if old ~= 0 and blocks.list[old] and blocks.list[old].topSprite then
+                spawnFall(r, c, blocks.list[old])
+            end
+        end
         world.layers[layer][r][c] = id
         if world.damage[layer] then
             world.damage[layer][index(r, c)] = nil
@@ -225,6 +301,9 @@ function world.hit(layer, r, c, amount)
     local idx = index(r, c)
     local total = (world.damage[layer][idx] or 0) + amount
     if total >= blocks.list[id].health - 0.0001 then
+        if world.fxEnabled and layer == "elevation" and blocks.list[id].topSprite then
+            spawnFall(r, c, blocks.list[id])
+        end
         world.layers[layer][r][c] = 0
         world.damage[layer][idx] = nil
         return true
@@ -237,6 +316,14 @@ end
 -- dünya dikdörtgeni (piksel). Verilmezse bütün dünya çizilir.
 -- Üst resimler (ağaç tepesi): karakterlerin ve eşyaların ÜSTÜNE çizilir, karakter arkada kalır.
 -- Üst resim bloğun hücresine alt-ortasından oturur; 48x64 ise hücrenin 1 sol, 3 yukarı tarafına taşar.
+-- karakter üst resmin arkasına girince yaprak kısmı yarı saydam olur (yumuşak geçişle)
+world.coverRects = function() return {} end   -- survival.lua doldurur: { {x=,y=,w=,h=}, ... } dünya pikseli
+world.topAlpha = {}
+world.topFadeMin = 0.4
+-- saydamlık bölgesi üst resimden bu kadar piksel İÇERİ çekilir (yaklaşınca değil, gerçekten arkasına girince saydamlaşsın)
+world.topFadeInset = { left = 16, right = 16, top = 38, bottom = 38 }
+local topPics = {}   -- yeniden kullanılan liste (her karede alokasyon yok): ağaç üstleri burada birikir, duvar üstlerinden SONRA çizilir
+
 function world.drawTops(left, top, width, height)
     local layer = world.layers.elevation
     local c1, c2, r1, r2 = 1, world.cols, 1, world.rows
@@ -246,36 +333,163 @@ function world.drawTops(left, top, width, height)
         r1 = math.max(1, math.floor(top / world.size) + 1)
         r2 = math.min(world.rows, math.floor((top + height) / world.size) + 1 + 4)
     end
-    love.graphics.setColor(1, 1, 1)
+    
+    local covers = world.coverRects()
+    local pics = topPics
+    local np = 0
     for r = r1, r2 do
         for c = c1, c2 do
             local id = layer[r][c]
-            if id ~= 0 then
+            local key = r * 100000 + c
+            if id == 0 then
+                world.topAlpha[key] = nil
+            else
                 local block = blocks.list[id]
+                local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
                 local picture = block.topSprite and autotile.picture(block.topSprite)
-                if picture then
+                if wall and wall.top[1] then
+                    -- duvarın yukarı taşan kısmı: üst satırlar önce, alt satırlar sonra çizilir (alttaki duvar üsttekinin altını örter)
+                    if wall then
+                        -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
+                        local leftN = c > 1 and layer[r][c - 1] == id
+                        local rightN = c < world.cols and layer[r][c + 1] == id
+                        -- taban gölgesi: komşu duvarlı taraflarda dışa taşmaz (gölgeler üst üste binmez)
+                        local e = 6
+                        drawWallShadow(c, r,
+                            leftN and 0 or e, rightN and 0 or e,
+                            (r > 1 and layer[r - 1][c] == id) and 0 or e,
+                            (r < world.rows and layer[r + 1][c] == id) and 0 or e)
+                        local piece = autotile.wallPiece(leftN, rightN)
+                        love.graphics.setColor(shade, shade, shade)
+                    local shade = 1
+                    local dmg = world.damage.elevation[(r - 1) * world.cols + c]
+                    if dmg then
+                        shade = 1 - 0.6 * dmg / block.health
+                    end
+                    local scale = world.size / wall.fw
+                    love.graphics.setColor(shade, shade, shade)
+                    love.graphics.draw(wall.image, wall.top[piece], (c - 1) * world.size, (r - 1) * world.size - wall.topH * scale, 0, scale, scale)
+                    love.graphics.setColor(1, 1, 1, 1)
+                elseif picture then
                     local scale = world.size / 16
                     local x = (c - 1) * world.size - (picture.w / 16 - 1) / 2 * world.size
                     local y = (r - 1) * world.size - (picture.h / 16 - 1) * world.size
-                    love.graphics.draw(picture.image, x, y, 0, scale, scale)
+                    local ins = world.topFadeInset
+                    x = x + ins.left
+                    y = y + ins.top
+                    local w2 = picture.w * scale - ins.left - ins.right
+                    local h2 = picture.h * scale - ins.top - ins.bottom
+                    local target = 1
+                    for _, q in ipairs(covers) do
+                        if q.x < x + w2 and q.x + q.w > x and q.y < y + h2 and q.y + q.h > y then
+                            target = world.topFadeMin
+                            break
+                        end
+                    end
+                    world.topAlpha[key] = a ~= 1 and a or nil
+                    -- ağaç üstünü şimdi değil, duvar üstleri bittikten sonra çiz (ağaç üstü hep duvarın önünde kalsın)
+                    np = np + 1
+                    local e = pics[np]
+                    if e == nil then
+                        e = {}
+                        pics[np] = e
+                    end
+                    e.image = picture.image
+                    e.x = x - ins.left
+                    e.y = y - ins.top
+                    e.a = a
                 end
             end
         end
     end
+    for i = 1, np do
+        local e = pics[i]
+        love.graphics.setColor(1, 1, 1, e.a)
+        love.graphics.draw(e.image, e.x, e.y)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    world.drawFx()
+end
+    
+
+-- devrilen ağaçlar: bütün ağaç (kütük + yapraklar) dibinden dönerek yere yatar, çarpınca yapraklar saçılır, sonra yumuşakça solar
+function world.drawFx()
+    if #world.fx == 0 or not (love.graphics.rotate and love.graphics.push) then
+        return
+    end
+    local mesh = getShadowMesh()
+    for _, fx in ipairs(world.fx) do
+        local block = fx.block
+        local angle, alpha = fallPose(fx.t)
+        local s = world.size / 16
+        local px, py = (fx.c - 0.5) * world.size, fx.r * world.size       -- dönme noktası: kütüğün tabanı (orta)
+        -- gölge ağaçla birlikte solar
+        if block.shadow then
+            love.graphics.push()
+            drawOneShadow(mesh, block.shadow, fx.c, fx.r, alpha * 0.8)
+            love.graphics.pop()
+        end
+        love.graphics.setColor(1, 1, 1, alpha)
+        -- alt kısım (kütük) yerinde durur, sadece solar
+        local bottom = block.sprite and autotile.picture(block.sprite)
+        if bottom then
+            love.graphics.draw(bottom.image, (fx.c - 1) * world.size, (fx.r - 1) * world.size, 0, s, s)
+        end
+        -- karakter devrilen üst resmin arkasındaysa o da saydamlaşır (dönüşü tersine çevirip karakter merkezini resmin yerel uzayında ölç)
+        local topPic = block.topSprite and (block.fallSprite and autotile.picture(block.fallSprite) or autotile.picture(block.topSprite))
+        if topPic then
+            local ins = world.topFadeInset
+            local lx = (fx.c - 1) * world.size - (topPic.w / 16 - 1) / 2 * world.size + ins.left
+            local ly = (fx.r - 1) * world.size - (topPic.h / 16 - 1) * world.size + ins.top
+            local lw = topPic.w * s - ins.left - ins.right
+            local lh = topPic.h * s - ins.top - ins.bottom
+            local ang = -angle * fx.dir
+            local ca, sa = math.cos(ang), math.sin(ang)
+            local hit = false
+            for _, q in ipairs(world.coverRects()) do
+                local dx, dy = q.x + q.w / 2 - px, q.y + q.h / 2 - py
+                local ux, uy = px + dx * ca - dy * sa, py + dx * sa + dy * ca
+                if ux > lx and ux < lx + lw and uy > ly and uy < ly + lh then hit = true break end
+            end
+            local want = hit and world.topFadeMin or 1
+            fx.ta = (fx.ta or 1) + (want - (fx.ta or 1)) * math.min(1, fadeDt * 10)
+        end
+        -- üst kısım kütüğün tabanından devrilir
+        love.graphics.push()
+        love.graphics.setColor(1, 1, 1, alpha * (fx.ta or 1))
+        love.graphics.translate(px, py)
+        love.graphics.rotate(angle * fx.dir)
+        love.graphics.translate(-px, -py)
+        local top = block.topSprite and (block.fallSprite and autotile.picture(block.fallSprite) or autotile.picture(block.topSprite))
+        if top then
+            love.graphics.draw(top.image, (fx.c - 1) * world.size - (top.w / 16 - 1) / 2 * world.size,
+                (fx.r - 1) * world.size - (top.h / 16 - 1) * world.size, 0, s, s)
+        end
+        love.graphics.pop()
+        -- yaprak parçacıkları (çarpma noktasından)
+        if fx.leaves then
+            local hx = px + fx.dir * (top and top.h / 16 * world.size * 0.55 or world.size * 2)
+            for _, l in ipairs(fx.leaves) do
+                love.graphics.setColor(0.25, 0.55, 0.2, alpha)
+                love.graphics.rectangle("fill", hx + l.x, py + l.y - 4, l.size, l.size)
+            end
+        end
+    end
+    love.graphics.setColor(1, 1, 1)
 end
 
 -- gölgeler: tüm katmanlardan SONRA çizilir (zemine ve kütüğün üstüne düşer); karakterler ve yapraklar bunun üstüne gelir.
 -- Yumuşak kenar: merkezi koyu, kenarı tamamen saydam bir daire Mesh'i (köşe alfa değerleri arasında GPU geçiş yapar),
 -- birim yarıçaplı bir kez kurulur, her gölge için elips olarak ölçeklenir.
 local shadowMesh
-local function getShadowMesh()
+function getShadowMesh()
     if shadowMesh == nil then
         shadowMesh = false
         pcall(function()
             if love.graphics and love.graphics.newMesh then
                 local segments = 32
                 -- halkalar: (yarıçap, alfa). Yumuşak, çan eğrisine yakın düşüş
-                local rings = { { 0, 1.0 }, { 0.35, 0.9 }, { 0.6, 0.62 }, { 0.8, 0.28 }, { 1.0, 0 } }
+                local rings = { { 0, 1.0 }, { 0.6, 0.95 }, { 0.85, 0.7 }, { 0.95, 0.25 }, { 1.0, 0 } }
                 local function vertex(ring, i)
                     local angle = (i % segments) / segments * math.pi * 2
                     local rad, alpha = ring[1], ring[2]
@@ -302,6 +516,26 @@ local function getShadowMesh()
     return shadowMesh or nil
 end
 
+-- güneş gölgesinin gücü (0..1): survival.lua geceye doğru düşürür. Varsayılan: hep tam güç
+world.shadowStrength = function() return 1 end
+
+function drawOneShadow(mesh, sh, c, r, mult)
+    mult = mult * world.shadowStrength()
+    if mult <= 0.001 then
+        return
+    end
+    local cx = (c - 0.5) * world.size
+    local cy = (r - 0.5 + sh.dy) * world.size
+    local rx, ry = sh.width * world.size / 2, sh.height * world.size / 2
+    if mesh then
+        love.graphics.setColor(1, 1, 1, sh.alpha * mult)
+        love.graphics.draw(mesh, cx, cy, 0, rx, ry)
+    else
+        love.graphics.setColor(0, 0, 0, sh.alpha * mult * 0.6)
+        love.graphics.ellipse("fill", cx, cy, rx, ry)
+    end
+end
+
 local function drawShadows(c1, c2, r1, r2)
     local mesh = getShadowMesh()
     if not mesh and not (love.graphics and love.graphics.ellipse) then
@@ -314,21 +548,73 @@ local function drawShadows(c1, c2, r1, r2)
             if id ~= 0 then
                 local sh = blocks.list[id].shadow
                 if sh then
-                    local cx = (c - 0.5) * world.size
-                    local cy = (r - 0.5 + sh.dy) * world.size
-                    local rx, ry = sh.width * world.size / 2, sh.height * world.size / 2
-                    if mesh then
-                        love.graphics.setColor(1, 1, 1, sh.alpha)
-                        love.graphics.draw(mesh, cx, cy, 0, rx, ry)
-                    else
-                        love.graphics.setColor(0, 0, 0, sh.alpha * 0.6)
-                        love.graphics.ellipse("fill", cx, cy, rx, ry)
-                    end
+                    drawOneShadow(mesh, sh, c, r, 1)
                 end
             end
         end
     end
 end
+
+
+-- duvar taban gölgesi: bloğun alt karesinin kenarında yumuşak köşeli kare gölge; mesh ağaç gölgesiyle aynı mantık, bir kez kurulur.
+-- Kenarlar süperelips (kuvvet 4): kare gibi durur ama köşeleri yumuşak; dış halka tamamen saydam.
+local wallShadowMesh
+local function getWallShadowMesh()
+    if wallShadowMesh == nil then
+        wallShadowMesh = false
+        pcall(function()
+            if love.graphics and love.graphics.newMesh then
+                local segments = 24
+                local rings = { { 0, 1.0 }, { 0.72, 1.0 }, { 0.88, 0.55 }, { 1.0, 0 } }
+                local function vertex(ring, i)
+                    local t = (i % segments) / segments * math.pi * 2
+                    local rad, alpha = ring[1], ring[2]
+                    local ct, st = math.cos(t), math.sin(t)
+                    local x = (ct < 0 and -1 or 1) * math.abs(ct) ^ 0.5 * rad
+                    local y = (st < 0 and -1 or 1) * math.abs(st) ^ 0.5 * rad
+                    return { x, y, 0, 0, 0, 0, 0, alpha }
+                end
+                local vertices = {}
+                for k = 1, #rings - 1 do
+                    local inner, outer = rings[k], rings[k + 1]
+                    for i = 0, segments - 1 do
+                        local a1, a2 = vertex(inner, i), vertex(inner, i + 1)
+                        local b1, b2 = vertex(outer, i), vertex(outer, i + 1)
+                        vertices[#vertices + 1] = a1
+                        vertices[#vertices + 1] = b1
+                        vertices[#vertices + 1] = b2
+                        vertices[#vertices + 1] = a1
+                        vertices[#vertices + 1] = b2
+                        vertices[#vertices + 1] = a2
+                    end
+                end
+                wallShadowMesh = love.graphics.newMesh(vertices, "triangles", "static")
+            end
+        end)
+    end
+    return wallShadowMesh or nil
+end
+
+-- outL/outR/outU/outD: karenin her tarafta hücre dışına kaç px taşacağı (komşu duvar varsa 0 → gölgeler üst üste binmez)
+local function drawWallShadow(c, r, outL, outR, outU, outD)
+    local s = world.shadowStrength()
+    if s <= 0.001 then
+        return
+    end
+    local cx = (c - 0.5) * world.size + (outR - outL) / 2
+    local cy = (r - 0.5) * world.size + (outD - outU) / 2
+    local hx = world.size / 2 + (outL + outR) / 2
+    local hy = world.size / 2 + (outU + outD) / 2
+    local mesh = getWallShadowMesh()
+    if mesh then
+        love.graphics.setColor(1, 1, 1, 0.35 * s)
+        love.graphics.draw(mesh, cx, cy, 0, hx, hy)
+    else
+        love.graphics.setColor(0, 0, 0, 0.15 * s)
+        love.graphics.rectangle("fill", cx - hx, cy - hy, hx * 2, hy * 2)
+    end
+end
+
 
 function world.draw(left, top, width, height)
     local c1, c2, r1, r2 = 1, world.cols, 1, world.rows
@@ -339,6 +625,7 @@ function world.draw(left, top, width, height)
         r2 = math.min(world.rows, math.floor((top + height) / world.size) + 1)
     end
 
+    local waterId = blocks.byName["waterpool"].id
     for _, name in ipairs(blocks.layers) do
         local layer = world.layers[name]
         local dmg = world.damage[name]
@@ -356,14 +643,40 @@ function world.draw(left, top, width, height)
                     end
                     local block = blocks.list[id]
                     local sheet = block.tileset and autotile.sheet(block.tileset)
+                    -- suya komşu toprak: kenarları mavi olan Dirt-Water sayfası kullanılır
+                    local waterEdge = false
+                    if block.name == "dirt" then
+                        local g = world.layers.ground
+                        if (r > 1 and g[r - 1][c] == waterId) or (r < world.rows and g[r + 1][c] == waterId)
+                            or (c > 1 and g[r][c - 1] == waterId) or (c < world.cols and g[r][c + 1] == waterId) then
+                            local waterSheet = autotile.sheet("Assets/Sprites/Dirt-Water.png")
+                            if waterSheet then
+                                sheet, waterEdge = waterSheet, true
+                            end
+                        end
+                    end
                     local picture = block.sprite and autotile.picture(block.sprite)
-                    if picture then
+                    local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
+                    if wall then
+                        -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
+                        local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
+                        love.graphics.setColor(shade, shade, shade)
+                        local scale = world.size / wall.fw
+                        love.graphics.draw(wall.image, wall.bottom[piece], (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
+                    elseif picture then
                         love.graphics.setColor(shade, shade, shade)
                         local scale = world.size / picture.w
                         love.graphics.draw(picture.image, (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
                     elseif sheet then
                         local same = function(rr, cc)
-                            return not world.inBounds(rr, cc) or layer[rr][cc] == id
+                            if not world.inBounds(rr, cc) then
+                                return true
+                            end
+                            -- su ground katmanında, toprak base katmanında: toprağın maskesi suyu buradan görür
+                            if waterEdge and world.layers.ground[rr][cc] == waterId then
+                                return false
+                            end
+                            return layer[rr][cc] == id
                         end
                         love.graphics.setColor(shade, shade, shade)
                         autotile.draw(sheet, autotile.tileFor(same, r, c), (c - 1) * world.size, (r - 1) * world.size, world.size)
@@ -411,6 +724,25 @@ function world.isBlocked(x, y, w, h)
             if id ~= 0 and blocks.list[id].solid then
                 return true
             end
+        end
+    end
+    -- kesilen ağacın kütüğü animasyon bitip tamamen silinene kadar hâlâ engel olur
+    for _, fx in ipairs(world.fx) do
+        if fx.block.solid then
+            local fx1, fy1 = (fx.c - 1) * world.size, (fx.r - 1) * world.size
+            if x < fx1 + world.size and x + w > fx1 and y < fy1 + world.size and y + h > fy1 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- bu hücrede hâlâ devrilen/silinen bir ağaç animasyonu var mı? (üstüne blok koymayı engellemek için)
+function world.fxBusy(r, c)
+    for _, fx in ipairs(world.fx) do
+        if fx.r == r and fx.c == c then
+            return true
         end
     end
     return false

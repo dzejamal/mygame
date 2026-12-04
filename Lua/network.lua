@@ -318,7 +318,6 @@ function network.update(dt)
     if peer and peer:state() == "connected" then
         keysTimer = keysTimer + dt
         local w, s, a, d = key("w"), key("s"), key("a"), key("d")
-        game.myKeys = { w = w, s = s, a = a, d = d }
         local text = "keys," .. w .. "," .. s .. "," .. a .. "," .. d
         if text ~= lastKeys or keysTimer >= SEND_EVERY then
             keysTimer = 0

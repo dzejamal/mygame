@@ -360,7 +360,7 @@ end
 -- blok sprite ile çizilsin: sprite("tree", "Assets/Sprites/TreeBottom.png", "Assets/Sprites/TreeTop.png")
 --   alt resim = bloğun kendi hücresi (16x16). üst resim (isteğe bağlı) hücrenin ÜSTÜNE biner:
 --   alt-orta 16x16'sı bloğun hücresine oturur, geri kalanı yukarı ve yanlara taşar. Oyuncu üst resmin ARKASINDA kalır.
-function registry.sprite(blockName, bottomPath, topPath)
+function registry.sprite(blockName, bottomPath, topPath, fallPath)
     local block = registry.byName[blockName]
     if block == nil then
         fail("sprite('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
@@ -368,7 +368,21 @@ function registry.sprite(blockName, bottomPath, topPath)
     if type(bottomPath) ~= "string" then
         fail("sprite('" .. blockName .. "'): alt resim yolu yazı olmalı")
     end
-    block.sprite, block.topSprite = bottomPath, topPath
+    block.sprite, block.topSprite, block.fallSprite = bottomPath, topPath, fallPath
+end
+
+-- duvar resmi: wallSprite("stone_wall", "Assets/Sprites/StoneWall.png")
+--   resim 4 parça yan yana (tek, sol uç, orta, sağ uç); her parçanın alt karesi hücreye oturur, üst kısmı yukarıya taşar.
+--   Taşan üst kısım karakterlerin ÜSTÜNE çizilir (karakter duvarın arkasına geçebilir), alt hücre ise engeldir.
+function registry.wallSprite(blockName, path)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("wallSprite('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if type(path) ~= "string" then
+        fail("wallSprite('" .. blockName .. "'): resim yolu yazı olmalı")
+    end
+    block.wallSprite = path
 end
 
 -- blok gölge düşürsün: shadow("tree", genişlik, yükseklik, koyuluk, aşağıKayma)   (ölçüler tile cinsinden; gölge bloğun altına, yere çizilir)
@@ -533,6 +547,10 @@ end
 
 -- ekim: crop(tohum, bitki, enAz, enÇok): olgun bitkiden enAz..enÇok bitki + 1..2 tohum düşer
 registry.crops = {}
+registry.cropSprites = {}   -- [tohum] = resim yolu (4 aşamalı yatay şerit)
+function registry.cropSprite(seed, path)
+    registry.cropSprites[seed] = path
+end
 function registry.crop(seed, plant, min, max)
     local at = where()
     registry.crops[#registry.crops + 1] = { seed = seed, plant = plant, min = min, max = max, where = at }

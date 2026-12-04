@@ -13,7 +13,6 @@ game.keys = {}
 game.keysAt = {}          -- [oyuncu] = tuş mesajının geldiği an (netClock). Çok eskiyse hareket durur (paket kaybı güvenliği)
 game.netClock = 0
 game.keyTimeout = 0.6
-game.myKeys = nil         -- client: kendi tuşlarım (tahmin için)
 game.online = {}
 game.me = nil
 
@@ -274,14 +273,22 @@ function game.update(dt)
             k = nil                  -- tuş mesajları kesildi: son tuş basılı kalmasın
         end
         if k and not game.isDead(name) and not game.sleeping[name] then
-            local dx = (k.d - k.a) * game.speed * dt
-            local dy = (k.s - k.w) * game.speed * dt
-
-            if not world.isBlocked(p.x + dx, p.y, 32, 32) then
-                p.x = p.x + dx
+            local dx, dy = k.d - k.a, k.s - k.w
+            if dx ~= 0 and dy ~= 0 then
+                dx, dy = dx * 0.7071, dy * 0.7071       -- çaprazda aynı hız (1/√2)
             end
-            if not world.isBlocked(p.x, p.y + dy, 32, 32) then
-                p.y = p.y + dy
+            dx, dy = dx * game.speed * dt, dy * game.speed * dt
+
+            -- adımı en çok 16 px'lik parçalara böl: kare atlamasında (büyük dt) ince duvarın içinden geçmeyi engeller
+            local steps = math.max(1, math.ceil(math.max(math.abs(dx), math.abs(dy)) / 16))
+            local sx, sy = dx / steps, dy / steps
+            for _ = 1, steps do
+                if not world.isBlocked(p.x + sx, p.y, 32, 32) then
+                    p.x = p.x + sx
+                end
+                if not world.isBlocked(p.x, p.y + sy, 32, 32) then
+                    p.y = p.y + sy
+                end
             end
         end
     end
@@ -426,7 +433,7 @@ function game.place(name, r, c)
     end
     local block = blocks.byName[item.places]
 
-    if world.get(block.layer, r, c) ~= 0 then
+    if world.get(block.layer, r, c) ~= 0 or world.fxBusy(r, c) then
         return false
     end
     if block.solid and (game.overlapsPlayer(r, c) or game.dropInCell(r, c)) then
@@ -1163,10 +1170,15 @@ function game.ensurePlayer(name)
     if p.slots == nil then
         p.slots = emptySlots()
         local nextSlot = 1
+        local reserved = {}
+        for _, entry in ipairs(items.startKit) do
+            if entry.slot then reserved[entry.slot] = true end
+        end
         for _, entry in ipairs(items.startKit) do
             if entry.slot then
                 p.slots[entry.slot] = makeStack(entry.item, entry.count)   -- sabit slot (kit(eşya, adet, slot))
             else
+                while reserved[nextSlot] do nextSlot = nextSlot + 1 end    -- sabit slotların üstüne yazma
                 p.slots[nextSlot] = makeStack(entry.item, entry.count)
                 nextSlot = nextSlot + 1
             end
