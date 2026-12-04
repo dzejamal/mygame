@@ -602,7 +602,7 @@ local function drawWallShadow(c, r, e)
     local hy = world.size / 2 + e
     local mesh = getWallShadowMesh()
     if mesh then
-        love.graphics.setColor(1, 1, 1, 0.35 * s)
+        love.graphics.setColor(1, 1, 1, 0.45 * s)
         love.graphics.draw(mesh, cx, cy, 0, hx, hy)
     else
         love.graphics.setColor(0, 0, 0, 0.15 * s)
