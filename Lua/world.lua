@@ -588,15 +588,16 @@ local function getWallShadowMesh()
     return wallShadowMesh or nil
 end
 
--- outL/outR/outU/outD: karenin her tarafta hücre dışına kaç px taşacağı (komşu duvar varsa 0 → gölgeler üst üste binmez)
-local function drawWallShadow(c, r, outL, outR, outU, outD)
+-- c, r: yatay run'in başladığı hücre; len: run uzunluğu (yanyana aynı duvar sayısı); e: sağ/sol/aşağı taşma; outU: yukarı taşma.
+-- Run başına TEK gölge çizilir: yanyana duvarlarda gölgeler tek parça olur, arada boşluk/dikiş kalmaz.
+local function drawWallShadow(c, r, len, e, outU, outD)
     local s = world.shadowStrength()
     if s <= 0.001 then
         return
     end
-    local cx = (c - 0.5) * world.size + (outR - outL) / 2
+    local cx = (c - 1) * world.size + len * world.size / 2
     local cy = (r - 0.5) * world.size + (outD - outU) / 2
-    local hx = world.size / 2 + (outL + outR) / 2
+    local hx = len * world.size / 2 + e
     local hy = world.size / 2 + (outU + outD) / 2
     local mesh = getWallShadowMesh()
     if mesh then
@@ -654,12 +655,17 @@ function world.draw(left, top, width, height)
                         -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
                         local leftN = c > 1 and layer[r][c - 1] == id
                         local rightN = c < world.cols and layer[r][c + 1] == id
-                        -- taban gölgesi: komşu duvarlı taraflarda dışa taşmaz (gölgeler üst üste binmez)
-                        local e = 6
-                        drawWallShadow(c, r,
-                            leftN and 0 or e, rightN and 0 or e,
-                            (r > 1 and layer[r - 1][c] == id) and 0 or e,
-                            (r < world.rows and layer[r + 1][c] == id) and 0 or e)
+                        -- taban gölgesi: yatay run başına TEK gölge; sadece run'in başındaki duvar çizer
+                        if not leftN then
+                            local len = 1
+                            while c + len <= world.cols and layer[r][c + len] == id do
+                                len = len + 1
+                            end
+                            local e = 10
+                            drawWallShadow(c, r, len, e,
+                                (r > 1 and layer[r - 1][c] == id) and 0 or e,   -- üstte duvar varsa taşma: yüzünü karartmasın
+                                e)                                              -- alta tam taşma: alttaki duvar resmi üzerini örter
+                        end
                         local piece = autotile.wallPiece(leftN, rightN)
                         love.graphics.setColor(shade, shade, shade)
                         local scale = world.size / wall.fw
