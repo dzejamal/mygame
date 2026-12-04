@@ -638,7 +638,8 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
         shadowCanvas = cnv
     end
     if canvasOK == nil then
-        local lightenOK = pcall(function() love.graphics.setBlendMode("lighten") end)
+        -- lighten yalnizca "premultiplied" BlendAlphaMode ile calisir; onsuz LÖVE hata verir ve yedek yola düserdik
+        local lightenOK = pcall(function() love.graphics.setBlendMode("lighten", "premultiplied") end)
         love.graphics.setBlendMode("alpha")
         if not lightenOK then
             canvasOK = false
@@ -650,7 +651,7 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
     love.graphics.push()
     love.graphics.setCanvas(shadowCanvas)
     love.graphics.clear(0, 0, 0, 0)
-    love.graphics.setBlendMode("lighten")
+    love.graphics.setBlendMode("lighten", "premultiplied")
     local e = 10
     for r = math.max(1, r1 - 1), math.min(world.rows, r2 + 1) do
         for c = math.max(1, c1 - 1), math.min(world.cols, c2 + 1) do
@@ -666,7 +667,10 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
     love.graphics.setBlendMode("alpha")
     love.graphics.setCanvas()
     love.graphics.pop()
+    -- canvas içeriği önceden çarpılmış (premultiplied) alfa taşır; öyle basılmazsa gölge iki kez kararır
+    love.graphics.setBlendMode("alpha", "premultiplied")
     love.graphics.draw(shadowCanvas, left, top)
+    love.graphics.setBlendMode("alpha")
 end
 
 
