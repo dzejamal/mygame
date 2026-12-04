@@ -662,12 +662,17 @@ function world.draw(left, top, width, height)
                             while c + len <= world.cols and layer[r][c + len] == id do
                                 len = len + 1
                             end
-                            -- dikey uzantı: alttaki satırlarda da aynı run varsa dikdörtgen aşağı büyür
+                            -- dikey uzantı: alttaki satırda run BİREBİR aynıysa (aynı baş+son) dikdörtgen aşağı büyür;
+                            -- daha geniş/dar run'e rastlarsa durur (o satırı kendi geniş run'i çizer, köşede üst üste binme olmaz)
                             local height = 1
                             while r + height <= world.rows do
+                                local nr = r + height
+                                if layer[nr][c] ~= id then break end
+                                if c > 1 and layer[nr][c - 1] == id then break end
+                                if c + len <= world.cols and layer[nr][c + len] == id then break end
                                 local same = true
                                 for cc = c, c + len - 1 do
-                                    if layer[r + height][cc] ~= id then same = false break end
+                                    if layer[nr][cc] ~= id then same = false break end
                                 end
                                 if not same then break end
                                 height = height + 1
@@ -677,8 +682,13 @@ function world.draw(left, top, width, height)
                                 and layer[r - 1][c] == id
                                 and (c == 1 or layer[r - 1][c - 1] ~= id)
                                 and (c + len > world.cols or layer[r - 1][c + len] ~= id)
-                            -- üst satırda bu kolonlarda duvar varsa yukarı taşma (yüzünü karartmasın)
-                            local anyAbove = r > 1 and layer[r - 1][c] == id
+                            -- üst satırda bu kolonlardan HERHANGİ birinde duvar varsa yukarı taşma (yüzünü karartmasın)
+                            local anyAbove = false
+                            if r > 1 then
+                                for cc = c, c + len - 1 do
+                                    if layer[r - 1][cc] == id then anyAbove = true break end
+                                end
+                            end
                             if not sameRunAbove then
                                 local e = 10
                                 drawWallShadow(c, r, len, height, e, anyAbove and 0 or e, e)
