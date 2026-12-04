@@ -677,9 +677,11 @@ function world.draw(left, top, width, height)
                                 if not same then break end
                                 height = height + 1
                             end
-                            -- üstümüzdeki run birebir aynıysa o dikdörtgeni zaten çizdi (bizi kapsar) → geç
+                            -- üstümüzdeki run BİREBİR aynıysa (aynı baş + aynı son) o dikdörtgeni zaten çizdi (bizi kapsar) → geç;
+                            -- daha DAR bir run yukarıdaysa atlanmamalı (o bizi kapsamaz, L köşesinde gölge yok olmasın)
                             local sameRunAbove = r > 1 and r - 1 >= r1
                                 and layer[r - 1][c] == id
+                                and layer[r - 1][c + len - 1] == id
                                 and (c == 1 or layer[r - 1][c - 1] ~= id)
                                 and (c + len > world.cols or layer[r - 1][c + len] ~= id)
                             -- üst satırda bu kolonlardan HERHANGİ birinde duvar varsa yukarı taşma (yüzünü karartmasın)
