@@ -558,7 +558,7 @@ local function getWallShadowMesh()
         pcall(function()
             if love.graphics and love.graphics.newMesh then
                 local segments = 24
-                local rings = { { 0, 1.0 }, { 0.72, 1.0 }, { 0.88, 0.55 }, { 1.0, 0 } }
+                local rings = { { 0, 1.0 }, { 0.85, 1.0 }, { 0.95, 0.6 }, { 1.0, 0 } }   -- dolu kısım 0.85'e kadar sürer, son %15'te hızla söner (sert kenar)
                 local function vertex(ring, i)
                     local t = (i % segments) / segments * math.pi * 2
                     local rad, alpha = ring[1], ring[2]
