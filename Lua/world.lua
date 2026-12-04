@@ -389,6 +389,7 @@ function world.drawTops(left, top, width, height)
                     e.image = picture.image
                     e.x = x - ins.left
                     e.y = y - ins.top
+                    e.s = scale
                     e.a = a
                 end
             end
@@ -397,7 +398,7 @@ function world.drawTops(left, top, width, height)
     for i = 1, np do
         local e = pics[i]
         love.graphics.setColor(1, 1, 1, e.a)
-        love.graphics.draw(e.image, e.x, e.y)
+        love.graphics.draw(e.image, e.x, e.y, 0, e.s, e.s)
     end
     love.graphics.setColor(1, 1, 1, 1)
     world.drawFx()
