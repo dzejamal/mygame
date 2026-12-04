@@ -557,14 +557,15 @@ local function getWallShadowMesh()
         wallShadowMesh = false
         pcall(function()
             if love.graphics and love.graphics.newMesh then
-                local segments = 24
+                local segments = 48
                 local rings = { { 0, 1.0 }, { 0.85, 1.0 }, { 0.95, 0.6 }, { 1.0, 0 } }   -- dolu kısım 0.85'e kadar sürer, son %15'te hızla söner (sert kenar)
                 local function vertex(ring, i)
                     local t = (i % segments) / segments * math.pi * 2
                     local rad, alpha = ring[1], ring[2]
                     local ct, st = math.cos(t), math.sin(t)
-                    local x = (ct < 0 and -1 or 1) * math.abs(ct) ^ 0.5 * rad
-                    local y = (st < 0 and -1 or 1) * math.abs(st) ^ 0.5 * rad
+                    -- kuvvet 8 süperelips: neredeyse kare, sadece köşeler hafif yumuşak
+                    local x = (ct < 0 and -1 or 1) * math.abs(ct) ^ 0.25 * rad
+                    local y = (st < 0 and -1 or 1) * math.abs(st) ^ 0.25 * rad
                     return { x, y, 0, 0, 0, 0, 0, alpha }
                 end
                 local vertices = {}
@@ -588,17 +589,17 @@ local function getWallShadowMesh()
     return wallShadowMesh or nil
 end
 
--- c, r: yatay run'in başladığı hücre; len: run uzunluğu (yanyana aynı duvar sayısı); e: sağ/sol/aşağı taşma; outU: yukarı taşma.
--- Run başına TEK gölge çizilir: yanyana duvarlarda gölgeler tek parça olur, arada boşluk/dikiş kalmaz.
-local function drawWallShadow(c, r, len, e, outU, outD)
+-- c, r: run'in başladığı hücre; len: yatay run uzunluğu; height: dikey uzantı (aynı run alttaki satırlarda da varsa büyür);
+-- e: sağ/sol/aşağı taşma; outU: yukarı taşma. Run/dikdörtgen başına TEK gölge: yatay-dikey birleşmelerde boşluk kalmaz.
+local function drawWallShadow(c, r, len, height, e, outU, outD)
     local s = world.shadowStrength()
     if s <= 0.001 then
         return
     end
     local cx = (c - 1) * world.size + len * world.size / 2
-    local cy = (r - 0.5) * world.size + (outD - outU) / 2
+    local cy = (r - 1) * world.size + height * world.size / 2 + (outD - outU) / 2
     local hx = len * world.size / 2 + e
-    local hy = world.size / 2 + (outU + outD) / 2
+    local hy = height * world.size / 2 + (outU + outD) / 2
     local mesh = getWallShadowMesh()
     if mesh then
         love.graphics.setColor(1, 1, 1, 0.35 * s)
@@ -655,16 +656,33 @@ function world.draw(left, top, width, height)
                         -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
                         local leftN = c > 1 and layer[r][c - 1] == id
                         local rightN = c < world.cols and layer[r][c + 1] == id
-                        -- taban gölgesi: yatay run başına TEK gölge; sadece run'in başındaki duvar çizer
+                        -- taban gölgesi: run/dikdörtgen başına TEK gölge; sadece sol ucu olan duvar çizer
                         if not leftN then
                             local len = 1
                             while c + len <= world.cols and layer[r][c + len] == id do
                                 len = len + 1
                             end
-                            local e = 10
-                            drawWallShadow(c, r, len, e,
-                                (r > 1 and layer[r - 1][c] == id) and 0 or e,   -- üstte duvar varsa taşma: yüzünü karartmasın
-                                e)                                              -- alta tam taşma: alttaki duvar resmi üzerini örter
+                            -- dikey uzantı: alttaki satırlarda da aynı run varsa dikdörtgen aşağı büyür
+                            local height = 1
+                            while r + height <= world.rows do
+                                local same = true
+                                for cc = c, c + len - 1 do
+                                    if layer[r + height][cc] ~= id then same = false break end
+                                end
+                                if not same then break end
+                                height = height + 1
+                            end
+                            -- üstümüzdeki run birebir aynıysa o dikdörtgeni zaten çizdi (bizi kapsar) → geç
+                            local sameRunAbove = r > 1 and r - 1 >= r1
+                                and layer[r - 1][c] == id
+                                and (c == 1 or layer[r - 1][c - 1] ~= id)
+                                and (c + len > world.cols or layer[r - 1][c + len] ~= id)
+                            -- üst satırda bu kolonlarda duvar varsa yukarı taşma (yüzünü karartmasın)
+                            local anyAbove = r > 1 and layer[r - 1][c] == id
+                            if not sameRunAbove then
+                                local e = 10
+                                drawWallShadow(c, r, len, height, e, anyAbove and 0 or e, e)
+                            end
                         end
                         local piece = autotile.wallPiece(leftN, rightN)
                         love.graphics.setColor(shade, shade, shade)
