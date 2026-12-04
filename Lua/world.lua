@@ -333,7 +333,7 @@ function world.drawTops(left, top, width, height)
         r1 = math.max(1, math.floor(top / world.size) + 1)
         r2 = math.min(world.rows, math.floor((top + height) / world.size) + 1 + 4)
     end
-    
+    love.graphics.setColor(1, 1, 1)
     local covers = world.coverRects()
     local pics = topPics
     local np = 0
@@ -349,18 +349,7 @@ function world.drawTops(left, top, width, height)
                 local picture = block.topSprite and autotile.picture(block.topSprite)
                 if wall and wall.top[1] then
                     -- duvarın yukarı taşan kısmı: üst satırlar önce, alt satırlar sonra çizilir (alttaki duvar üsttekinin altını örter)
-                    if wall then
-                        -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
-                        local leftN = c > 1 and layer[r][c - 1] == id
-                        local rightN = c < world.cols and layer[r][c + 1] == id
-                        -- taban gölgesi: komşu duvarlı taraflarda dışa taşmaz (gölgeler üst üste binmez)
-                        local e = 6
-                        drawWallShadow(c, r,
-                            leftN and 0 or e, rightN and 0 or e,
-                            (r > 1 and layer[r - 1][c] == id) and 0 or e,
-                            (r < world.rows and layer[r + 1][c] == id) and 0 or e)
-                        local piece = autotile.wallPiece(leftN, rightN)
-                        love.graphics.setColor(shade, shade, shade)
+                    local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
                     local shade = 1
                     local dmg = world.damage.elevation[(r - 1) * world.cols + c]
                     if dmg then
@@ -386,6 +375,9 @@ function world.drawTops(left, top, width, height)
                             break
                         end
                     end
+                    local a = world.topAlpha[key] or 1
+                    a = a + (target - a) * math.min(1, fadeDt * 10)
+                    if math.abs(a - target) < 0.01 then a = target end
                     world.topAlpha[key] = a ~= 1 and a or nil
                     -- ağaç üstünü şimdi değil, duvar üstleri bittikten sonra çiz (ağaç üstü hep duvarın önünde kalsın)
                     np = np + 1
@@ -659,7 +651,15 @@ function world.draw(left, top, width, height)
                     local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
                     if wall then
                         -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
-                        local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
+                        local leftN = c > 1 and layer[r][c - 1] == id
+                        local rightN = c < world.cols and layer[r][c + 1] == id
+                        -- taban gölgesi: komşu duvarlı taraflarda dışa taşmaz (gölgeler üst üste binmez)
+                        local e = 6
+                        drawWallShadow(c, r,
+                            leftN and 0 or e, rightN and 0 or e,
+                            (r > 1 and layer[r - 1][c] == id) and 0 or e,
+                            (r < world.rows and layer[r + 1][c] == id) and 0 or e)
+                        local piece = autotile.wallPiece(leftN, rightN)
                         love.graphics.setColor(shade, shade, shade)
                         local scale = world.size / wall.fw
                         love.graphics.draw(wall.image, wall.bottom[piece], (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
