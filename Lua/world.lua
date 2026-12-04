@@ -550,7 +550,7 @@ end
 
 
 -- duvar taban gölgesi: bloğun alt karesinin kenarında yumuşak köşeli kare gölge; mesh ağaç gölgesiyle aynı mantık, bir kez kurulur.
--- Kenarlar süperelips (kuvvet 4): kare gibi durur ama köşeleri yumuşak; dış halka tamamen saydam.
+-- Kenarlar süperelips (kuvvet 8): neredeyse kare, sadece köşeler hafif yumuşak; dış halka tamamen saydam.
 local wallShadowMesh
 local function getWallShadowMesh()
     if wallShadowMesh == nil then
@@ -589,17 +589,17 @@ local function getWallShadowMesh()
     return wallShadowMesh or nil
 end
 
--- c, r: run'in başladığı hücre; len: yatay run uzunluğu; height: dikey uzantı (aynı run alttaki satırlarda da varsa büyür);
--- e: sağ/sol/aşağı taşma; outU: yukarı taşma. Run/dikdörtgen başına TEK gölge: yatay-dikey birleşmelerde boşluk kalmaz.
-local function drawWallShadow(c, r, len, height, e, outU, outD)
+-- her duvar kendi dört yönüne de taşan gölgesini çizer; çakışanlar canvas'ta lighten (max) aldığı için
+-- üst üste binme kararma/boşluk/dikiş oluşturamaz. Komşuluk analizi gerekmez, her şekil doğru çıkar.
+local function drawWallShadow(c, r, e)
     local s = world.shadowStrength()
     if s <= 0.001 then
         return
     end
-    local cx = (c - 1) * world.size + len * world.size / 2
-    local cy = (r - 1) * world.size + height * world.size / 2 + (outD - outU) / 2
-    local hx = len * world.size / 2 + e
-    local hy = height * world.size / 2 + (outU + outD) / 2
+    local cx = (c - 0.5) * world.size
+    local cy = (r - 0.5) * world.size
+    local hx = world.size / 2 + e
+    local hy = world.size / 2 + e
     local mesh = getWallShadowMesh()
     if mesh then
         love.graphics.setColor(1, 1, 1, 0.35 * s)
@@ -608,6 +608,65 @@ local function drawWallShadow(c, r, len, height, e, outU, outD)
         love.graphics.setColor(0, 0, 0, 0.15 * s)
         love.graphics.rectangle("fill", cx - hx, cy - hy, hx * 2, hy * 2)
     end
+end
+
+-- gölgeleri ayrı bir tuvale "lighten" (kanal başına max) blend ile çizip elevation resimlerinden ÖNCE sahneye basar.
+-- Çakışan gölgeler max aldığı için asla kararmaz; resimlerden önce basıldığı için duvar yüzüne binen kısım resimle örülür.
+local shadowCanvas
+local canvasOK                                    -- nil: henüz denenmedi / true / false (desteklenmiyor)
+local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
+    if canvasOK == false or not left then
+        if not left then canvasOK = false end
+        return
+    end
+    if not (love.graphics and love.graphics.newCanvas and love.graphics.setCanvas and love.graphics.clear) then
+        canvasOK = false
+        return
+    end
+    local w = width or love.graphics.getWidth()
+    local h = height or love.graphics.getHeight()
+    if shadowCanvas == nil or shadowCanvas:getWidth() ~= w or shadowCanvas:getHeight() ~= h then
+        if shadowCanvas ~= nil then
+            pcall(function() shadowCanvas:release() end)
+            shadowCanvas = nil
+        end
+        local ok, cnv = pcall(love.graphics.newCanvas, w, h)
+        if not ok then
+            canvasOK = false
+            return
+        end
+        shadowCanvas = cnv
+    end
+    if canvasOK == nil then
+        local lightenOK = pcall(function() love.graphics.setBlendMode("lighten") end)
+        love.graphics.setBlendMode("alpha")
+        if not lightenOK then
+            canvasOK = false
+            return
+        end
+        canvasOK = true
+    end
+    local layer = world.layers.elevation
+    love.graphics.push()
+    love.graphics.setCanvas(shadowCanvas)
+    love.graphics.clear(0, 0, 0, 0)
+    love.graphics.setBlendMode("lighten")
+    local e = 10
+    for r = math.max(1, r1 - 1), math.min(world.rows, r2 + 1) do
+        for c = math.max(1, c1 - 1), math.min(world.cols, c2 + 1) do
+            local id = layer[r][c]
+            if id ~= 0 then
+                local block = blocks.list[id]
+                if block.wallSprite and autotile.wallSheet(block.wallSprite) then
+                    drawWallShadow(c, r, e)
+                end
+            end
+        end
+    end
+    love.graphics.setBlendMode("alpha")
+    love.graphics.setCanvas()
+    love.graphics.pop()
+    love.graphics.draw(shadowCanvas, left, top)
 end
 
 
@@ -624,6 +683,9 @@ function world.draw(left, top, width, height)
     for _, name in ipairs(blocks.layers) do
         local layer = world.layers[name]
         local dmg = world.damage[name]
+        if name == "elevation" then
+            drawWallShadows(left, top, width, height, c1, c2, r1, r2)
+        end
         for r = r1, r2 do
             for c = c1, c2 do
                 local id = layer[r][c]
@@ -654,49 +716,11 @@ function world.draw(left, top, width, height)
                     local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
                     if wall then
                         -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
-                        local leftN = c > 1 and layer[r][c - 1] == id
-                        local rightN = c < world.cols and layer[r][c + 1] == id
-                        -- taban gölgesi: run/dikdörtgen başına TEK gölge; sadece sol ucu olan duvar çizer
-                        if not leftN then
-                            local len = 1
-                            while c + len <= world.cols and layer[r][c + len] == id do
-                                len = len + 1
-                            end
-                            -- dikey uzantı: alttaki satırda run BİREBİR aynıysa (aynı baş+son) dikdörtgen aşağı büyür;
-                            -- daha geniş/dar run'e rastlarsa durur (o satırı kendi geniş run'i çizer, köşede üst üste binme olmaz)
-                            local height = 1
-                            while r + height <= world.rows do
-                                local nr = r + height
-                                if layer[nr][c] ~= id then break end
-                                if c > 1 and layer[nr][c - 1] == id then break end
-                                if c + len <= world.cols and layer[nr][c + len] == id then break end
-                                local same = true
-                                for cc = c, c + len - 1 do
-                                    if layer[nr][cc] ~= id then same = false break end
-                                end
-                                if not same then break end
-                                height = height + 1
-                            end
-                            -- üstümüzdeki run BİREBİR aynıysa (aynı baş + aynı son) o dikdörtgeni zaten çizdi (bizi kapsar) → geç;
-                            -- daha DAR bir run yukarıdaysa atlanmamalı (o bizi kapsamaz, L köşesinde gölge yok olmasın)
-                            local sameRunAbove = r > 1 and r - 1 >= r1
-                                and layer[r - 1][c] == id
-                                and layer[r - 1][c + len - 1] == id
-                                and (c == 1 or layer[r - 1][c - 1] ~= id)
-                                and (c + len > world.cols or layer[r - 1][c + len] ~= id)
-                            -- üst satırda bu kolonlardan HERHANGİ birinde duvar varsa yukarı taşma (yüzünü karartmasın)
-                            local anyAbove = false
-                            if r > 1 then
-                                for cc = c, c + len - 1 do
-                                    if layer[r - 1][cc] == id then anyAbove = true break end
-                                end
-                            end
-                            if not sameRunAbove then
-                                local e = 10
-                                drawWallShadow(c, r, len, height, e, anyAbove and 0 or e, e)
-                            end
+                        -- taban gölgesi canvas'ta çizilip resimlerden önce basıldı; canvas yoksa eski yöntemle burada çizilir
+                        if canvasOK == false then
+                            drawWallShadow(c, r, 10)
                         end
-                        local piece = autotile.wallPiece(leftN, rightN)
+                        local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
                         love.graphics.setColor(shade, shade, shade)
                         local scale = world.size / wall.fw
                         love.graphics.draw(wall.image, wall.bottom[piece], (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
