@@ -1752,7 +1752,6 @@ end
 function game.drawLife(ox, oy, w, h)
     local g = love.graphics
     -- bitkiler
-    local first = tonumber(blocks.byName["farmland"].id)
     for key, crop in pairs(game.crops) do
         local r, c = key:match("^(%d+),(%d+)$")
         r, c = tonumber(r), tonumber(c)
@@ -1881,9 +1880,10 @@ game.nightAlpha = 1                     -- tam gecede ekran kenarındaki karartm
 game.playerLight = 0                       -- oyuncunun kendi ışığı (piksel yarıçap); 0 = kapalı (gece artık ekran ortasından kenara koyulaşıyor)
 game.nightCenter = 0.9                    -- gecede EKRAN ORTASINDAKİ karartma (nightAlpha'nın oranı): 0 = ortası tam aydınlık, 1 = kenarla aynı koyu
 game.nightVignette = 0.25                  -- kararmanın ekran kenarına doğru yayılma mesafesi (büyük = daha geç/yumuşak koyulaşır)
-game.lightStep = 20                        -- ağ hücresi (piksel): küçük = daha pürüzsüz, daha yavaş
+game.lightStep = 32                        -- ağ hücresi (piksel): küçük = daha pürüzsüz, daha yavaş
 
 local mesh, meshCols, meshRows, meshStep, meshBroken = nil, 0, 0, 0, false
+local nightVerts = {}          -- yeniden kullanılan köşe listesi (her karede ~5000 yeni tablo çöp olmasın)
 
 local function smooth(d)                   -- d: 0 (merkez) .. 1 (kenar)  ->  1 .. 0
     if d >= 1 then
@@ -1950,7 +1950,7 @@ function game.drawNight(ox, oy, w, h)
                 mesh:setVertexMap(index)
                 meshCols, meshRows, meshStep = cols, rows, step
             end
-            local verts, n = {}, 0
+            local verts, n = nightVerts, 0
             for j = 0, rows - 1 do
                 local y = oy + j * step
                 for i = 0, cols - 1 do
@@ -1975,7 +1975,12 @@ function game.drawNight(ox, oy, w, h)
                     local edge = d * d * (3 - 2 * d)
                     local factor = game.nightCenter + (1 - game.nightCenter) * edge
                     n = n + 1
-                    verts[n] = { x, y, 0, 0, nc[1], nc[2], nc[3], maxA * factor * (1 - level) }
+                    local v = verts[n]
+                    if v == nil then
+                        v = { 0, 0, 0, 0, 0, 0, 0, 0 }
+                        verts[n] = v
+                    end
+                    v[1], v[2], v[5], v[6], v[7], v[8] = x, y, nc[1], nc[2], nc[3], maxA * factor * (1 - level)
                 end
             end
             mesh:setVertices(verts)

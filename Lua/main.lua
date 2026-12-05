@@ -228,8 +228,14 @@ function love.update(dt)
         game.updateShots(dt)
     end
     network.update(dt)
-    ui.info = network.isClient() and (network.ping() and ("ping " .. math.floor(network.ping() + 0.5) .. " ms") or "")
-        or ("HOST | players: " .. (function() local n = 0 for _ in pairs(game.online) do n = n + 1 end return n end)())
+    if network.isClient() then
+        local ping = network.ping()
+        ui.info = ping and ("ping " .. math.floor(ping + 0.5) .. " ms") or ""
+    else
+        local n = 0
+        for _ in pairs(game.online) do n = n + 1 end
+        ui.info = "HOST | players: " .. n
+    end
 
     -- istasyon menüsü açıkken istasyondan uzaklaşılırsa (ya da istasyon kırılırsa) menü kapanır
     if ui.station and ui.cell then

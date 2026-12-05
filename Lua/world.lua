@@ -320,6 +320,8 @@ end
 world.coverRects = function() return {} end   -- survival.lua doldurur: { {x=,y=,w=,h=}, ... } dünya pikseli
 world.topAlpha = {}
 world.topFadeMin = 0.4
+-- ağaç resimleri (kütük, yapraklar, devrilme) hücreye göre bu kadar piksel yukarı çizilir (eksi = yukarı). Gölge ve çarpışma kutusu da aynı kadar kayar.
+world.treeOffsetY = -4
 -- saydamlık bölgesi üst resimden bu kadar piksel İÇERİ çekilir (yaklaşınca değil, gerçekten arkasına girince saydamlaşsın)
 world.topFadeInset = { left = 16, right = 16, top = 38, bottom = 38 }
 local topPics = {}   -- yeniden kullanılan liste (her karede alokasyon yok): ağaç üstleri burada birikir, duvar üstlerinden SONRA çizilir
@@ -342,7 +344,9 @@ function world.drawTops(left, top, width, height)
             local id = layer[r][c]
             local key = r * 100000 + c
             if id == 0 then
-                world.topAlpha[key] = nil
+                if world.topAlpha[key] then
+                    world.topAlpha[key] = nil
+                end
             else
                 local block = blocks.list[id]
                 local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
@@ -362,7 +366,7 @@ function world.drawTops(left, top, width, height)
                 elseif picture then
                     local scale = world.size / 16
                     local x = (c - 1) * world.size - (picture.w / 16 - 1) / 2 * world.size
-                    local y = (r - 1) * world.size - (picture.h / 16 - 1) * world.size
+                    local y = (r - 1) * world.size - (picture.h / 16 - 1) * world.size + world.treeOffsetY
                     local ins = world.topFadeInset
                     x = x + ins.left
                     y = y + ins.top
@@ -415,7 +419,7 @@ function world.drawFx()
         local block = fx.block
         local angle, alpha = fallPose(fx.t)
         local s = world.size / 16
-        local px, py = (fx.c - 0.5) * world.size, fx.r * world.size       -- dönme noktası: kütüğün tabanı (orta)
+        local px, py = (fx.c - 0.5) * world.size, fx.r * world.size + world.treeOffsetY       -- dönme noktası: kütüğün tabanı (orta)
         -- gölge ağaçla birlikte solar
         if block.shadow then
             love.graphics.push()
@@ -426,14 +430,14 @@ function world.drawFx()
         -- alt kısım (kütük) yerinde durur, sadece solar
         local bottom = block.sprite and autotile.picture(block.sprite)
         if bottom then
-            love.graphics.draw(bottom.image, (fx.c - 1) * world.size, (fx.r - 1) * world.size, 0, s, s)
+            love.graphics.draw(bottom.image, (fx.c - 1) * world.size, (fx.r - 1) * world.size + world.treeOffsetY, 0, s, s)
         end
         -- karakter devrilen üst resmin arkasındaysa o da saydamlaşır (dönüşü tersine çevirip karakter merkezini resmin yerel uzayında ölç)
         local topPic = block.topSprite and (block.fallSprite and autotile.picture(block.fallSprite) or autotile.picture(block.topSprite))
         if topPic then
             local ins = world.topFadeInset
             local lx = (fx.c - 1) * world.size - (topPic.w / 16 - 1) / 2 * world.size + ins.left
-            local ly = (fx.r - 1) * world.size - (topPic.h / 16 - 1) * world.size + ins.top
+            local ly = (fx.r - 1) * world.size - (topPic.h / 16 - 1) * world.size + ins.top + world.treeOffsetY
             local lw = topPic.w * s - ins.left - ins.right
             local lh = topPic.h * s - ins.top - ins.bottom
             local ang = -angle * fx.dir
@@ -456,7 +460,7 @@ function world.drawFx()
         local top = block.topSprite and (block.fallSprite and autotile.picture(block.fallSprite) or autotile.picture(block.topSprite))
         if top then
             love.graphics.draw(top.image, (fx.c - 1) * world.size - (top.w / 16 - 1) / 2 * world.size,
-                (fx.r - 1) * world.size - (top.h / 16 - 1) * world.size, 0, s, s)
+                (fx.r - 1) * world.size - (top.h / 16 - 1) * world.size + world.treeOffsetY, 0, s, s)
         end
         love.graphics.pop()
         -- yaprak parçacıkları (çarpma noktasından)
@@ -518,7 +522,7 @@ function drawOneShadow(mesh, sh, c, r, mult)
         return
     end
     local cx = (c - 0.5) * world.size
-    local cy = (r - 0.5 + sh.dy) * world.size
+    local cy = (r - 0.5 + sh.dy) * world.size + world.treeOffsetY
     local rx, ry = sh.width * world.size / 2, sh.height * world.size / 2
     if mesh then
         love.graphics.setColor(1, 1, 1, sh.alpha * mult)
@@ -648,6 +652,21 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
         canvasOK = true
     end
     local layer = world.layers.elevation
+    -- ekranda hiç duvar yoksa tuvali temizleyip çizmeye gerek yok
+    local anyWall = false
+    for r = math.max(1, r1 - 1), math.min(world.rows, r2 + 1) do
+        for c = math.max(1, c1 - 1), math.min(world.cols, c2 + 1) do
+            local id = layer[r][c]
+            if id ~= 0 and blocks.list[id].wallSprite then
+                anyWall = true
+                break
+            end
+        end
+        if anyWall then break end
+    end
+    if not anyWall then
+        return
+    end
     love.graphics.push()
     love.graphics.setCanvas(shadowCanvas)
     love.graphics.clear(0, 0, 0, 0)
@@ -731,7 +750,7 @@ function world.draw(left, top, width, height)
                     elseif picture then
                         love.graphics.setColor(shade, shade, shade)
                         local scale = world.size / picture.w
-                        love.graphics.draw(picture.image, (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
+                        love.graphics.draw(picture.image, (c - 1) * world.size, (r - 1) * world.size + world.treeOffsetY, 0, scale, scale)
                     elseif sheet then
                         local same = function(rr, cc)
                             if not world.inBounds(rr, cc) then
@@ -785,16 +804,28 @@ function world.isBlocked(x, y, w, h)
             if not world.inBounds(r, c) then
                 return true
             end
+        end
+    end
+    -- ağaçlar yukarı kayık çizildiği için çarpışma kutuları da aynı kadar yukarı kayar (alttaki boşluğa çarpılmaz)
+    local off = world.treeOffsetY
+    for r = math.max(1, r1), math.min(world.rows, r2 + 1) do
+        for c = math.max(1, c1), math.min(world.cols, c2) do
             local id = world.layers.elevation[r][c]
-            if id ~= 0 and blocks.list[id].solid then
-                return true
+            if id ~= 0 then
+                local block = blocks.list[id]
+                if block.solid then
+                    local by = (r - 1) * world.size + (block.topSprite and off or 0)
+                    if y < by + world.size and y + h > by then
+                        return true
+                    end
+                end
             end
         end
     end
     -- kesilen ağacın kütüğü animasyon bitip tamamen silinene kadar hâlâ engel olur
     for _, fx in ipairs(world.fx) do
         if fx.block.solid then
-            local fx1, fy1 = (fx.c - 1) * world.size, (fx.r - 1) * world.size
+            local fx1, fy1 = (fx.c - 1) * world.size, (fx.r - 1) * world.size + (fx.block.topSprite and world.treeOffsetY or 0)
             if x < fx1 + world.size and x + w > fx1 and y < fy1 + world.size and y + h > fy1 then
                 return true
             end

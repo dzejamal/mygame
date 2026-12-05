@@ -206,58 +206,6 @@ function game.vitalsText(name)
     return shownHp(v) .. ":" .. (v.dead and 1 or 0) .. ":" .. game.maxHpOf(name)
 end
 
--- name oyuncusunun menzilindeki (merkezler arası piksel) en yakın canlı, online başka oyuncu
-local function findTarget(name, range)
-    local p = game.players[name]
-    local best, bestDist = nil, range * range
-    for other, q in pairs(game.players) do
-        if other ~= name and game.online[other] and not game.isDead(other) then
-            local dx, dy = q.x - p.x, q.y - p.y
-            local d = dx * dx + dy * dy
-            if d <= bestDist then
-                best, bestDist = other, d
-            end
-        end
-    end
-    return best
-end
-
--- Sol tık basılıyken çağrılır. Menzilde hedef varsa true döner (o zaman blok kırılmaz).
--- Bekleme süresi bitmişse vurur: hasar verir, alet 'wear' kadar yıpranır.
-function game.attack(name)
-    local p = game.players[name]
-    if p == nil or not game.pvp or not game.online[name] or game.isDead(name) then
-        return false
-    end
-    local slot = p.slots[p.selected]
-    local item = slot.item and items.list[slot.item]
-    if item == nil or item.attack == nil or (slot.durability or 0) <= 0 then
-        return false
-    end
-    local target = findTarget(name, item.attack.range)
-    if target == nil then
-        return false
-    end
-    if (game.cooldowns[name] or 0) > 0 then
-        return true
-    end
-
-    game.cooldowns[name] = item.attack.cooldown
-    game.damagePlayer(target, item.attack.damage)
-
-    local oldDurability = slot.durability
-    slot.durability = slot.durability - item.attack.wear
-    local itemBroke = slot.durability < 0.0001
-    if itemBroke then
-        p.slots[p.selected] = {}
-        print(name .. ": " .. slot.item .. " broke")
-    end
-    if game.onInventory then
-        game.onInventory(name)
-    end
-    return true
-end
-
 function game.update(dt)
     game.keys[game.me] = { w = key("w"), s = key("s"), a = key("a"), d = key("d")}
     game.updateVitals(dt)
