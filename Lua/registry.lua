@@ -422,6 +422,20 @@ function registry.tileset(blockName, path)
     block.tileset = path
 end
 
+-- zemin kaplama: replaces("wooden_floor", "grass")  -> bu blok sağ tıkla konurken hedef hücrede
+-- yalnızca belirtilen blok varsa ONUN YERİNE konur (ör. çimenin üstüne ahşap zemin serilir).
+-- Yazılmazsa blok yalnızca boş hücreye konur.
+function registry.replaces(blockName, targetName)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("replaces('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if registry.byName[targetName] == nil then
+        fail("replaces('" .. blockName .. "'): kapatılacağı blok yok: " .. tostring(targetName))
+    end
+    block.replaces = targetName
+end
+
 -- işlem istasyonu: processor("furnace", "coal")  -> o istasyon blok envanteri olur (giriş / yakıt / çıkış). Yakıtsız: processor("fermentationbarrel")
 function registry.processor(station, fuel)
     if registry.stations[station] == nil then
