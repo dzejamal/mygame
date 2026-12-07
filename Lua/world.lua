@@ -419,6 +419,8 @@ function world.drawTops(left, top, width, height)
                     e.y = y - ins.top
                     e.s = scale
                     e.a = a
+                    e.q = nil                                  -- eski karede bu tablo lamba/chest üstüydüyse kalan quad'ı temizle
+                    e.cr, e.cg, e.cb = 1, 1, 1                 -- aynı şekilde eski gölge renk tonu kalmasın
                 end
             end
         end
