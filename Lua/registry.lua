@@ -385,6 +385,19 @@ function registry.wallSprite(blockName, path)
     block.wallSprite = path
 end
 
+-- boy resim: tallSprite("crafttable", "Assets/Sprites/CraftTable.png")  (örn. 16x32)
+--   alt kare (genişlik x genişlik) bloğun hücresine oturur, üst kısım yukarıdaki hücreye taşar ve karakterin ÜSTÜNE çizilir.
+function registry.tallSprite(blockName, path)
+    local block = registry.byName[blockName]
+    if block == nil then
+        fail("tallSprite('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
+    end
+    if type(path) ~= "string" then
+        fail("tallSprite('" .. blockName .. "'): resim yolu yazı olmalı")
+    end
+    block.tallSprite = path
+end
+
 -- blok gölge düşürsün: shadow("tree", genişlik, yükseklik, koyuluk, aşağıKayma)   (ölçüler tile cinsinden; gölge bloğun altına, yere çizilir)
 function registry.shadow(blockName, width, height, alpha, dy)
     local block = registry.byName[blockName]

@@ -128,4 +128,31 @@ function autotile.wallPiece(hasLeft, hasRight)
     return 1
 end
 
+-- tek parça boy resim (CraftTable.png gibi): genişlik = tile genişliği, geri kalan yükseklik yukarı taşar.
+-- Alt kare hücreye oturur, üst kısım yukarıdaki hücreye taşar (karakter arkasına geçer).
+local tallSheets = {}
+
+function autotile.tallSheet(path)
+    local cached = tallSheets[path]
+    if cached ~= nil then
+        return cached or nil
+    end
+    tallSheets[path] = false
+    pcall(function()
+        if love.graphics and love.graphics.newImage and love.graphics.newQuad
+            and love.filesystem.getInfo(path) then
+            local image = love.graphics.newImage(path)
+            image:setFilter("nearest", "nearest")
+            local iw, ih = image:getDimensions()
+            local topH = ih - iw
+            tallSheets[path] = {
+                image = image, fw = iw, topH = topH,
+                bottom = love.graphics.newQuad(0, topH, iw, iw, iw, ih),
+                top = topH > 0 and love.graphics.newQuad(0, 0, iw, topH, iw, ih) or nil,
+            }
+        end
+    end)
+    return tallSheets[path] or nil
+end
+
 return autotile

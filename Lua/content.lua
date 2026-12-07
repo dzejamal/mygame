@@ -207,6 +207,8 @@ station(621, "ammosmithtable",     "Ammosmith Table",    { 0.7, 0.55, 0.15 },   
 station(721, "attachmentbench",    "Attachment Bench",   { 0.25, 0.45, 0.55 },   80, "pickaxe", "atch")
 station(821, "electronicsbench",   "Electronics Bench",  { 0.2, 0.55, 0.35 },    80, "pickaxe", "elec")
 station(921, "tailoringtable",     "Tailoring Table",    { 0.7, 0.35, 0.6 },     40, "axe",     "tlr")
+R.tallSprite("crafttable", "Assets/Sprites/CraftTable.png")   -- 16x32: alt 16 piksel hücreye oturur, üstü yukarı taşar
+R.tallSprite("furnace", "Assets/Sprites/Furnace.png")   -- craft table ile aynı mantık (alt 16 hücreye oturur, üstü yukarı taşar, gölgesi var)
 
 -- İŞLEM İSTASYONLARI: kendi slotları vardır (giriş / yakıt / çıkış), sen uzaktayken de çalışır.
 -- processor(istasyon, yakıtEşyası)  yakıt yazmazsan yakıt gerekmez.
@@ -279,6 +281,7 @@ R.shadow("tree", 2.4, 1.2, 0.45, 0.2)   -- gövdeyi ortalar, yanlara taşar; (ge
 -- İŞLEVLİ BLOKLAR: door/chest(id, isim, renk, can, alet, etiket [, stack]); campfire/lamp(... , stack, ışıkYarıçapı)
 door(628,     "door",         { 0.55, 0.38, 0.2 },  40, "axe", "door", 16)
 chest(728,    "chest",        { 0.6, 0.4, 0.15 },   50, "axe", "chst", 16)
+R.tallSprite("chest", "Assets/Sprites/Chest.png")   -- 16x32: alt 16 piksel hücreye oturur, üstü yukarı taşar (craft table ile aynı mantık)
 campfire(828, "campfire",     { 0.9, 0.5, 0.15 },   20, "shovel", "camp", 16, 170)
 bed(928,      "bed",          { 0.75, 0.3, 0.3 },   30, "axe", "bed", 4)   -- sağ tık: yeniden doğma noktası; gece uyuyunca sabah olur
 -- göl: suya sağ tık = su iç, elinde kova varsa su doldurur. Üstünden geçilir (solid değil), kırılamaz.

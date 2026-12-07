@@ -8,6 +8,45 @@ local blocks = require "blocks"
 local registry = require "registry"
 
 game.speed = 200
+-- MOD AYARLARI (mod menüsü > Settings). true = normal oyun, false = o özellik kapalı. Host belirler, clientlara yayılır.
+game.settingList = { "zombies", "animals", "night", "hunger", "death" }
+game.settings = { zombies = true, animals = true, night = true, hunger = true, death = true }
+game.onSettings = nil        -- function(): değişince main.lua ağa bağlar
+
+function game.setSetting(key, value)
+    if game.settings[key] == nil then
+        return false
+    end
+    game.settings[key] = value and true or false
+    if game.onSettings then
+        game.onSettings()
+    end
+    return true
+end
+
+function game.settingsText()
+    local bits = {}
+    for i, key in ipairs(game.settingList) do
+        bits[i] = game.settings[key] and "1" or "0"
+    end
+    return table.concat(bits)
+end
+
+function game.readSettingsText(text)
+    for i, key in ipairs(game.settingList) do
+        local c = text:sub(i, i)
+        if c == "1" or c == "0" then
+            game.settings[key] = c == "1"
+        end
+    end
+end
+
+game.modMenu = true          -- F1 mod menüsü (eşya verme). Oyunu yayınlarken false yap; false ise host client isteklerini de reddeder
+
+-- ZIPLAMA (Space): havadayken duvar / istasyon / sandık gibi katı bloklardan geçilir (ağaçlardan geçilmez).
+game.jumpSpeed = 300         -- ilk yukarı hız (piksel/sn); yükseklik = hız² / (2 * yerçekimi)
+game.jumpGravity = 1100      -- yerçekimi; ~41 piksel yükselir, ~0.55 sn havada kalır
+game.jumpClear = 8           -- bu yüksekliğin üstündeyken engellerin üstünden geçilir (piksel)
 game.players = {}
 game.keys = {}
 game.keysAt = {}          -- [oyuncu] = tuş mesajının geldiği an (netClock). Çok eskiyse hareket durur (paket kaybı güvenliği)
@@ -206,8 +245,36 @@ function game.vitalsText(name)
     return shownHp(v) .. ":" .. (v.dead and 1 or 0) .. ":" .. game.maxHpOf(name)
 end
 
+-- p'ye en yakın boş (engelsiz) hücrenin sol üst köşesi (piksel); yoksa nil
+local function freeSpotNear(p)
+    local r0, c0 = math.floor((p.y + 16) / world.size) + 1, math.floor((p.x + 16) / world.size) + 1
+    local bx, by, bd = nil, nil, math.huge
+    for radius = 0, 6 do
+        for dr = -radius, radius do
+            for dc = -radius, radius do
+                if math.max(math.abs(dr), math.abs(dc)) == radius then
+                    local r, c = r0 + dr, c0 + dc
+                    if world.inBounds(r, c) then
+                        local x, y = (c - 1) * world.size, (r - 1) * world.size
+                        if not world.isBlocked(x, y, 32, 32) then
+                            local d = (x - p.x) ^ 2 + (y - p.y) ^ 2
+                            if d < bd then
+                                bx, by, bd = x, y, d
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if bx and radius >= 1 then
+            break
+        end
+    end
+    return bx, by
+end
+
 function game.update(dt)
-    game.keys[game.me] = { w = key("w"), s = key("s"), a = key("a"), d = key("d")}
+    game.keys[game.me] = { w = key("w"), s = key("s"), a = key("a"), d = key("d"), j = key("space") }
     game.updateVitals(dt)
     game.updateCrafting(dt)
     game.updateFurnaces(dt)
@@ -220,21 +287,64 @@ function game.update(dt)
         if at and game.netClock - at > game.keyTimeout then
             k = nil                  -- tuş mesajları kesildi: son tuş basılı kalmasın
         end
-        if k and not game.isDead(name) and not game.sleeping[name] then
-            local dx, dy = k.d - k.a, k.s - k.w
-            if dx ~= 0 and dy ~= 0 then
-                dx, dy = dx * 0.7071, dy * 0.7071       -- çaprazda aynı hız (1/√2)
+        local grounded = game.isDead(name) or game.sleeping[name]
+        if grounded then
+            p.z, p.vz, p.slide = 0, 0, nil
+        end
+        -- girdiğin yön (çaprazda 1/√2)
+        local ix, iy = 0, 0
+        if k then
+            ix, iy = k.d - k.a, k.s - k.w
+            if ix ~= 0 and iy ~= 0 then
+                ix, iy = ix * 0.7071, iy * 0.7071
             end
-            dx, dy = dx * game.speed * dt, dy * game.speed * dt
+        end
+        -- zıplama: Space'e basılınca (basılı tutmakla tekrar zıplamaz), havadayken yerçekimi
+        local jumpKey = k ~= nil and k.j == 1 and not grounded and p.slide == nil
+        if jumpKey and not p.jHeld and (p.z or 0) <= 0 then
+            p.z, p.vz = 0.01, game.jumpSpeed
+            p.jdx, p.jdy = ix, iy            -- havada bu yönde devam eder (ortada durup engelin üstüne düşmesin)
+        end
+        p.jHeld = jumpKey
+        if (p.z or 0) > 0 then
+            p.vz = (p.vz or 0) - game.jumpGravity * dt
+            p.z = p.z + p.vz * dt
+            if p.z <= 0 then
+                p.z, p.vz = 0, 0
+                if world.isBlocked(p.x, p.y, 32, 32) then
+                    local tx, ty = freeSpotNear(p)       -- engelin üstüne indi: en yakın boş yere yumuşakça kayar
+                    if tx then
+                        p.slide = { x = tx, y = ty }
+                    end
+                end
+            end
+        end
+        local air = (p.z or 0) > game.jumpClear
+        if p.slide then
+            -- kayarak çıkış: girdi yok sayılır, engel yok sayılır
+            local sx, sy = p.slide.x - p.x, p.slide.y - p.y
+            local dist = math.sqrt(sx * sx + sy * sy)
+            local step = 260 * dt
+            if dist <= step then
+                p.x, p.y, p.slide = p.slide.x, p.slide.y, nil
+            else
+                p.x, p.y = p.x + sx / dist * step, p.y + sy / dist * step
+            end
+        elseif k and not game.isDead(name) and not game.sleeping[name] then
+            local mx, my = ix, iy
+            if (p.z or 0) > 0 and ((p.jdx or 0) ~= 0 or (p.jdy or 0) ~= 0) then
+                mx, my = p.jdx, p.jdy         -- havada yön kilitli
+            end
+            local dx, dy = mx * game.speed * dt, my * game.speed * dt
 
             -- adımı en çok 16 px'lik parçalara böl: kare atlamasında (büyük dt) ince duvarın içinden geçmeyi engeller
             local steps = math.max(1, math.ceil(math.max(math.abs(dx), math.abs(dy)) / 16))
             local sx, sy = dx / steps, dy / steps
             for _ = 1, steps do
-                if not world.isBlocked(p.x + sx, p.y, 32, 32) then
+                if not world.isBlocked(p.x + sx, p.y, 32, 32, air) then
                     p.x = p.x + sx
                 end
-                if not world.isBlocked(p.x, p.y + sy, 32, 32) then
+                if not world.isBlocked(p.x, p.y + sy, 32, 32, air) then
                     p.y = p.y + sy
                 end
             end
@@ -1070,21 +1180,117 @@ function game.importFurnaces(list)
     end
 end
 
-function game.draw()
+-- OYUNCU ANİMASYONU: Assets/Sprites/Char.png = 6 sütun x 6 satır, her kare 32x32.
+-- Satırlar: 1 down idle, 2 right idle, 3 up idle, 4 down walk, 5 right walk, 6 up walk. Sol = right'ın aynası.
+-- Resimdeki 1 piksel oyunda 2 piksel kaplar (game.playerScale). Dosya yoksa eski beyaz kutu çizilir.
+game.playerScale = 2
+game.playerOffsetY = -6          -- çizimi hücreye göre yukarı/aşağı kaydır (piksel); ayaklar kutunun altına otursun diye
+local charSheet
+local function getCharSheet()
+    if charSheet == nil then
+        charSheet = false
+        pcall(function()
+            for _, path in ipairs({ "Assets/Sprites/Char.png", "Assets/Sprites/char.png" }) do
+                if love.graphics and love.graphics.newImage and love.graphics.newQuad and love.filesystem.getInfo(path) then
+                    local image = love.graphics.newImage(path)
+                    image:setFilter("nearest", "nearest")
+                    local iw, ih = image:getDimensions()
+                    local quads = {}
+                    for row = 1, 6 do
+                        quads[row] = {}
+                        for col = 1, 6 do
+                            quads[row][col] = love.graphics.newQuad((col - 1) * 32, (row - 1) * 32, 32, 32, iw, ih)
+                        end
+                    end
+                    charSheet = { image = image, quads = quads }
+                    break
+                end
+            end
+        end)
+    end
+    return charSheet or nil
+end
+
+local playerAnim = {}            -- [isim] = { x, y, dir = 1 down / 2 right / 3 up, flip, moveT, t }
+local lastDrawTime
+local frameDt = 0
+
+function game.draw(pass)
+    local air = pass == "air"
+    -- İki geçiş: havadaki oyuncular (zıplarken) üst resimlerden (duvar / masa tepesi) SONRA çizilir, yani onların üstünde görünür;
+    -- yerdekiler normal sırada. Zaman farkı yalnız ilk (yer) geçişinde hesaplanır.
+    if not air then
+        local now = love.timer and love.timer.getTime and love.timer.getTime() or 0
+        frameDt = lastDrawTime and (now - lastDrawTime) or 0
+        lastDrawTime = now
+        if frameDt < 0 or frameDt > 0.25 then frameDt = 0 end
+    end
+    local dt = frameDt
+    local sheet = getCharSheet()
+    local sc = game.playerScale
+
     for name, p in pairs(game.players) do
-        if game.online[name] and not game.isDead(name) then
+        if game.online[name] and not game.isDead(name) and (((p.z or 0) > game.jumpClear) == air) then
             love.graphics.setColor(1, 1, 1)
-            love.graphics.rectangle("fill", p.x, p.y, 32, 32)
+            if sheet then
+                local an = playerAnim[name]
+                if an == nil then
+                    an = { x = p.x, y = p.y, dir = 1, flip = false, moveT = 0, t = 0 }
+                    playerAnim[name] = an
+                end
+                local mx, my = p.x - an.x, p.y - an.y
+                an.x, an.y = p.x, p.y
+                if math.abs(mx) + math.abs(my) > 0.05 then
+                    an.moveT = 0.15
+                    if math.abs(mx) >= math.abs(my) then
+                        an.dir, an.flip = 2, mx < 0
+                    else
+                        an.dir, an.flip = (my > 0) and 1 or 3, false
+                    end
+                end
+                an.moveT = math.max(0, an.moveT - dt)
+                local moving = an.moveT > 0
+                an.t = an.t + dt
+                local frame = math.floor(an.t * (moving and 10 or 5)) % 6 + 1
+                local row = an.dir + (moving and 3 or 0)
+                local z = p.z or 0
+                -- inince kısa süre yassılır (squash)
+                if (an.lastZ or 0) > 0 and z <= 0 then
+                    an.squash = 0.12
+                end
+                an.lastZ = z
+                an.squash = math.max(0, (an.squash or 0) - dt)
+                local q = an.squash / 0.12
+                local sx, sy = sc * (1 + 0.1 * q), sc * (1 - 0.14 * q)
+                -- yer gölgesi: yükseldikçe küçülür ve silikleşir
+                if love.graphics.ellipse then
+                    local k = math.max(0, 1 - z / 70)
+                    love.graphics.setColor(0, 0, 0, 0.28 * k)
+                    love.graphics.ellipse("fill", p.x + 16, p.y + 27, 11 * k + 3, 4 * k + 1.5)
+                    love.graphics.setColor(1, 1, 1)
+                end
+                local bottom = p.y + 16 + 16 * sc + game.playerOffsetY - z     -- karenin alt çizgisi (ayaklar)
+                love.graphics.draw(sheet.image, sheet.quads[row][frame],
+                    p.x + 16 + (an.flip and 16 * sx or -16 * sx), bottom - 32 * sy, 0, an.flip and -sx or sx, sy)
+            else
+                love.graphics.rectangle("fill", p.x, p.y, 32, 32)
+            end
             -- hasar almışsa kafasının üstünde küçük can çubuğu
             local v = game.vitals[name]
             local maxHp = v and (v.max or game.maxHpOf(name)) or game.maxHealth
             if v and v.hp < maxHp then
+                local top = sheet and (p.y - 14 - (p.z or 0)) or (p.y - 8)
                 local fraction = math.max(0, math.min(1, v.hp / maxHp))
                 love.graphics.setColor(0, 0, 0, 0.7)
-                love.graphics.rectangle("fill", p.x - 1, p.y - 9, 34, 6)
+                love.graphics.rectangle("fill", p.x - 1, top - 1, 34, 6)
                 love.graphics.setColor(1 - fraction, fraction, 0.1)
-                love.graphics.rectangle("fill", p.x, p.y - 8, 32 * fraction, 4)
+                love.graphics.rectangle("fill", p.x, top, 32 * fraction, 4)
             end
+        end
+    end
+    for name in pairs(air and {} or playerAnim) do
+        if not game.players[name] or not game.online[name] then
+            playerAnim[name] = nil
         end
     end
     love.graphics.setColor(1, 1, 1)

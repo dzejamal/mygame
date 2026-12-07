@@ -46,6 +46,26 @@ function world.load()
             end
         end
     end
+    world.placeStartLand()
+end
+
+-- yeni dünya için (sadece save yoksa): world.startLand = "grass" yazılırsa haritanın ortasında
+-- world.startLandSize.cols x rows (varsayılan 30 x 20) büyüklüğünde o zeminden bir kara parçası kalır (geri kalanı startGround).
+function world.placeStartLand()
+    if not world.startLand then
+        return
+    end
+    local size = world.startLandSize or { cols = 30, rows = 20 }
+    local id = blocks.byName[world.startLand].id
+    local r0 = math.floor((world.rows - size.rows) / 2) + 1
+    local c0 = math.floor((world.cols - size.cols) / 2) + 1
+    for r = r0, r0 + size.rows - 1 do
+        for c = c0, c0 + size.cols - 1 do
+            if world.inBounds(r, c) then
+                world.layers.ground[r][c] = id
+            end
+        end
+    end
 end
 
 -- haritanın ortası: yeni oyuncular burada doğar
@@ -351,7 +371,20 @@ function world.drawTops(left, top, width, height)
                 local block = blocks.list[id]
                 local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
                 local picture = block.topSprite and autotile.picture(block.topSprite)
-                if wall and wall.top[1] then
+                local tall = block.tallSprite and autotile.tallSheet(block.tallSprite)
+                if tall then
+                    if tall.top then
+                        local shade = 1
+                        local dmg = world.damage.elevation[(r - 1) * world.cols + c]
+                        if dmg then
+                            shade = 1 - 0.6 * dmg / block.health
+                        end
+                        local scale = world.size / tall.fw
+                        love.graphics.setColor(shade, shade, shade)
+                        love.graphics.draw(tall.image, tall.top, (c - 1) * world.size, (r - 1) * world.size - tall.topH * scale, 0, scale, scale)
+                        love.graphics.setColor(1, 1, 1, 1)
+                    end
+                elseif wall and wall.top[1] then
                     -- duvarın yukarı taşan kısmı: üst satırlar önce, alt satırlar sonra çizilir (alttaki duvar üsttekinin altını örter)
                     local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
                     local shade = 1
@@ -556,6 +589,7 @@ end
 -- duvar taban gölgesi: bloğun alt karesinin kenarında yumuşak köşeli kare gölge; mesh ağaç gölgesiyle aynı mantık, bir kez kurulur.
 -- Kenarlar süperelips (kuvvet 8): neredeyse kare, sadece köşeler hafif yumuşak; dış halka tamamen saydam.
 local wallShadowMesh
+world.wallShadowAlpha = 0.6     -- duvar gölgesinin koyuluğu (ağaç gölgesi 0.45 ama geniş ve yumuşak; duvarınki dar olduğu için daha yüksek tutuldu)
 local function getWallShadowMesh()
     if wallShadowMesh == nil then
         wallShadowMesh = false
@@ -606,10 +640,10 @@ local function drawWallShadow(c, r, e)
     local hy = world.size / 2 + e
     local mesh = getWallShadowMesh()
     if mesh then
-        love.graphics.setColor(1, 1, 1, 0.45 * s)
+        love.graphics.setColor(1, 1, 1, world.wallShadowAlpha * s)
         love.graphics.draw(mesh, cx, cy, 0, hx, hy)
     else
-        love.graphics.setColor(0, 0, 0, 0.15 * s)
+        love.graphics.setColor(0, 0, 0, world.wallShadowAlpha * 0.33 * s)
         love.graphics.rectangle("fill", cx - hx, cy - hy, hx * 2, hy * 2)
     end
 end
@@ -657,7 +691,7 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
     for r = math.max(1, r1 - 1), math.min(world.rows, r2 + 1) do
         for c = math.max(1, c1 - 1), math.min(world.cols, c2 + 1) do
             local id = layer[r][c]
-            if id ~= 0 and blocks.list[id].wallSprite then
+            if id ~= 0 and (blocks.list[id].wallSprite or blocks.list[id].tallSprite) then
                 anyWall = true
                 break
             end
@@ -677,7 +711,8 @@ local function drawWallShadows(left, top, width, height, c1, c2, r1, r2)
             local id = layer[r][c]
             if id ~= 0 then
                 local block = blocks.list[id]
-                if block.wallSprite and autotile.wallSheet(block.wallSprite) then
+                if (block.wallSprite and autotile.wallSheet(block.wallSprite))
+                    or (block.tallSprite and autotile.tallSheet(block.tallSprite)) then
                     drawWallShadow(c, r, e)
                 end
             end
@@ -737,7 +772,15 @@ function world.draw(left, top, width, height)
                     end
                     local picture = block.sprite and autotile.picture(block.sprite)
                     local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
-                    if wall then
+                    local tall = block.tallSprite and autotile.tallSheet(block.tallSprite)
+                    if tall then
+                        if canvasOK == false then
+                            drawWallShadow(c, r, 10)
+                        end
+                        love.graphics.setColor(shade, shade, shade)
+                        local scale = world.size / tall.fw
+                        love.graphics.draw(tall.image, tall.bottom, (c - 1) * world.size, (r - 1) * world.size, 0, scale, scale)
+                    elseif wall then
                         -- duvar: resmin alt karesi hücreye oturur (üst kısmı drawTops'ta, karakterin üstüne çizilir)
                         -- taban gölgesi canvas'ta çizilip resimlerden önce basıldı; canvas yoksa eski yöntemle burada çizilir
                         if canvasOK == false then
@@ -769,7 +812,7 @@ function world.draw(left, top, width, height)
                         love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
                     end
                     -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
-                    if block.station or block.vein or block.door or block.light or block.grave then
+                    if (block.station or block.vein or block.door or block.light or block.grave) and not block.tallSprite then
                         love.graphics.setColor(1, 1, 1)
                         love.graphics.print(block.label, (c - 1) * world.size + 2, (r - 1) * world.size + 9)
                     end
@@ -793,7 +836,8 @@ function world.cell(mx, my)
 end
 
 -- (x, y, w, h) kutusu solid bir elevation bloğuna veya harita dışına değiyor mu?
-function world.isBlocked(x, y, w, h)
+-- air = true: havada (zıplarken); ağaç dışındaki katı bloklar (duvar, masa, sandık ...) engel olmaz
+function world.isBlocked(x, y, w, h, air)
     local c1 = math.floor(x / world.size) + 1
     local c2 = math.floor((x + w - 1) / world.size) + 1
     local r1 = math.floor(y / world.size) + 1
@@ -813,7 +857,7 @@ function world.isBlocked(x, y, w, h)
             local id = world.layers.elevation[r][c]
             if id ~= 0 then
                 local block = blocks.list[id]
-                if block.solid then
+                if block.solid and not (air and not block.topSprite) then
                     local by = (r - 1) * world.size + (block.topSprite and off or 0)
                     if y < by + world.size and y + h > by then
                         return true

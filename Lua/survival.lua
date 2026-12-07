@@ -54,11 +54,17 @@ function game.phase()
 end
 
 function game.isNight()
+    if not game.settings.night then
+        return false
+    end
     return game.phase() >= game.nightStart
 end
 
 -- 0 (gündüz) .. 1 (tam karanlık): akşam ve şafakta yumuşak geçiş
 function game.darkness()
+    if not game.settings.night then
+        return 0
+    end
     local p = game.phase()
     local s = game.nightStart
     if p < s - 0.1 then
@@ -185,6 +191,11 @@ local function trySpawnAnimal()
     end
 end
 
+local function onWater(x, y)
+    local r, c = math.floor((y + 16) / world.size) + 1, math.floor((x + 16) / world.size) + 1
+    return world.inBounds(r, c) and world.layers.ground[r][c] == blocks.byName["waterpool"].id
+end
+
 local function trySpawn()
     local list = alivePlayers()
     if #list == 0 then
@@ -200,7 +211,7 @@ local function trySpawn()
         local dist = 450 + math.random() * 250
         local x, y = p.x + math.cos(angle) * dist, p.y + math.sin(angle) * dist
         if x > 0 and y > 0 and x < world.cols * world.size - 32 and y < world.rows * world.size - 32
-            and boxFree(x, y) and not lightNear(x, y) then
+            and boxFree(x, y) and not lightNear(x, y) and not onWater(x, y) then
             local clear = true
             for _, other in ipairs(list) do
                 local q = game.players[other]
@@ -266,6 +277,10 @@ end
 local function updateZombies(dt)
     local players = alivePlayers()
     for id, z in pairs(game.zombies) do
+        if z.kind == nil and not game.settings.zombies then
+            game.zombies[id] = nil          -- zombi spawn kapalı: var olanlar da kaybolur
+            goto continue
+        end
         z.hitCd = math.max(0, z.hitCd - dt)
         local animal = z.kind and game.animalKinds[z.kind]
         if animal then
@@ -1164,6 +1179,9 @@ end
 
 local baseDamage = game.damagePlayer
 function game.damagePlayer(name, amount)
+    if not game.settings.death then
+        return false            -- ölümsüzlük açık: hasar yok
+    end
     if amount > 0 then
         game.wake(name)
     end
@@ -1216,8 +1234,10 @@ local function updateNeeds(dt)
     for name, p in pairs(game.players) do
         if game.online[name] and not game.isDead(name) then
             needsOf(p)
-            p.food = math.max(0, p.food - 100 / game.foodSeconds * dt)
-            p.water = math.max(0, p.water - 100 / game.waterSeconds * dt)
+            if game.settings.hunger then
+                p.food = math.max(0, p.food - 100 / game.foodSeconds * dt)
+                p.water = math.max(0, p.water - 100 / game.waterSeconds * dt)
+            end
             if p.food <= 0 or p.water <= 0 then
                 p.starveAcc = (p.starveAcc or 0) + game.starveDamage * dt
                 if p.starveAcc >= 1 then
@@ -1576,12 +1596,12 @@ function game.survivalUpdate(dt)
     -- zombiler
     if game.isNight() then
         spawnTimer = spawnTimer + dt
-        if spawnTimer >= 2 then
+        if spawnTimer >= 2 and game.settings.zombies then
             spawnTimer = 0
             trySpawn()
         end
     end
-    if not game.isNight() then
+    if not game.isNight() and game.settings.animals then
         animalTimer = animalTimer + dt
         if animalTimer >= 3 then
             animalTimer = 0
@@ -1657,6 +1677,7 @@ function game.clientUpdate(dt)
             else
                 p.x, p.y = p.x + ex * fp, p.y + ey * fp
             end
+            p.z = (p.z or 0) + ((p.tz or 0) - (p.z or 0)) * math.min(1, 1 - math.exp(-30 * dt))
         end
     end
 end

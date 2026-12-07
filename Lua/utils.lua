@@ -1,6 +1,12 @@
 local utils = {}
 
+-- utils.locked = true iken (mod menüsü açık) hiçbir tuş basılı sayılmaz
+utils.locked = false
+
 function utils.key(k)
+    if utils.locked then
+        return 0
+    end
     return love.keyboard.isDown(k) and 1 or 0
 end
 

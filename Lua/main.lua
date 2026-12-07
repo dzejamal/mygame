@@ -12,6 +12,10 @@ local world = require "world"
 local ui = require "ui"
 local camera = require "camera"
 local menu = require "menu"
+local modmenu = require "modmenu"
+
+-- true: yeni haritaya rastgele ağaç / taş / maden damarı / göl konur. Şimdilik kapalı (harita: her yer su, ortada 30x20 çimen).
+local AUTO_GENERATE = false
 
 local data = nil
 local mapName = nil
@@ -70,16 +74,20 @@ local function startGame(role, nickname, third)
         print("map: " .. third)
         game.players = data.players
     end
-    world.startGround = "grass"     -- yeni harita: her yer çimen (eski save kendi zeminini üstüne yazar)
+    world.startGround = "waterpool"     -- yeni harita: her yer su, ortada 30x20 çimen (eski save kendi zeminini üstüne yazar)
+    world.startLand = "grass"
+    world.startLandSize = { cols = 30, rows = 20 }
     world.load()
     if data then
-        world.generate()                 -- yeni/genişleyen alanları doldur, save üstüne yazar
+        if AUTO_GENERATE then
+            world.generate()             -- yeni/genişleyen alanları doldur, save üstüne yazar
+        end
         world.import(data)
-        if not data.veins then           -- maden damarları bu haritaya bir kez eklenir
+        if AUTO_GENERATE and not data.veins then           -- maden damarları bu haritaya bir kez eklenir
             world.placeVeins()
             data.veins = true
         end
-        if not data.lakes then           -- göller de bir kez
+        if AUTO_GENERATE and not data.lakes then           -- göller de bir kez
             world.placeLakes(8)
             data.lakes = true
         end
@@ -109,6 +117,7 @@ local function startGame(role, nickname, third)
     game.onShot = network.sendShot
     game.onCrop = network.sendCrop
     game.onNeeds = network.sendNeeds
+    game.onSettings = network.sendSettings
     game.onChest = network.sendChest
     game.onFurnace = network.sendFurnace
     playing = true
@@ -211,7 +220,7 @@ function love.update(dt)
     world.updateFx(dt)
     -- sol tık basılıysa (ve arayüzün üstünde değilse) mouse'un altındaki hücreyi kır
     local mx, my = love.mouse.getPosition()
-    local mining = love.mouse.isDown(1) and not ui.overUi(mx, my)
+    local mining = love.mouse.isDown(1) and not ui.overUi(mx, my) and not modmenu.open
     local r, c = nil, nil
     if mining then
         r, c = world.cell(camera.toWorld(mx, my))
@@ -266,6 +275,9 @@ end
 function love.mousepressed(mx, my, button)
     if not playing then
         menuStart(menu.mousepressed(mx, my, button))
+        return
+    end
+    if modmenu.mousepressed(mx, my, button) then
         return
     end
     if ui.overUi(mx, my) then
@@ -363,6 +375,10 @@ function love.wheelmoved(x, y)
     if not playing then
         return
     end
+    if modmenu.open then
+        modmenu.wheel(y)
+        return
+    end
     local mx, my = love.mouse.getPosition()
     ui.wheel(y, mx, my)
 end
@@ -370,12 +386,22 @@ end
 function love.textinput(text)
     if not playing then
         menu.textinput(text)
+    else
+        modmenu.textinput(text)
     end
 end
 
 function love.keypressed(key)
     if not playing then
         menuStart(menu.keypressed(key))
+        return
+    end
+    if key == "f1" and game.modMenu then
+        modmenu.toggle()
+        return
+    end
+    if modmenu.open then
+        modmenu.keypressed(key)
         return
     end
     -- bağlanırken ESC: vazgeç, menüye dön
@@ -439,9 +465,11 @@ function love.draw()
     game.drawLife(ox, oy, sw, sh)
     game.draw()
     world.drawTops(ox, oy, sw, sh)
+    game.draw("air")           -- zıplayan oyuncular duvar / masa tepelerinin üstünde görünür
     game.drawNight(ox, oy, sw, sh)
     camera.stop()
     ui.draw()
+    modmenu.draw()
     if not network.isReady() then
         local w, h = love.graphics.getWidth(), love.graphics.getHeight()
         love.graphics.setColor(0, 0, 0, 0.8)

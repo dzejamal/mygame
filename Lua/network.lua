@@ -3,6 +3,7 @@ local enet = require "enet"
 local game = require "game"
 local world = require "world"
 local utils = require "utils"
+local items = require "items"
 local key = utils.key
 
 local net = nil
@@ -142,6 +143,23 @@ end
 -- yalnız host çağırır: yerdeki eşya toplandı
 function network.sendPick(id)
     net:broadcast("pick," .. id)
+end
+
+-- host çağırır: mod ayarlarını herkese yay
+function network.sendSettings()
+    if net then
+        net:broadcast("mods," .. game.settingsText())
+    end
+end
+
+-- client çağırır: mod ayarını değiştirmek iste
+function network.sendSetting(key, value)
+    peer:send("setting," .. key .. ":" .. (value and 1 or 0))
+end
+
+-- client çağırır: mod menüsünden eşya iste (host game.modMenu açıksa verir)
+function network.sendGive(item, count)
+    peer:send("give," .. item .. ":" .. count)
 end
 
 -- client çağırır: a slotunu b slotuna taşı
@@ -317,8 +335,8 @@ function network.update(dt)
     --client sends: tuşlar değişince hemen, değişmese de saniyede 20 kez (kaybolan paketi düzeltir)
     if peer and peer:state() == "connected" then
         keysTimer = keysTimer + dt
-        local w, s, a, d = key("w"), key("s"), key("a"), key("d")
-        local text = "keys," .. w .. "," .. s .. "," .. a .. "," .. d
+        local w, s, a, d, j = key("w"), key("s"), key("a"), key("d"), key("space")
+        local text = "keys," .. w .. "," .. s .. "," .. a .. "," .. d .. "," .. j
         if text ~= lastKeys or keysTimer >= SEND_EVERY then
             keysTimer = 0
             lastKeys = text
@@ -339,7 +357,7 @@ function network.update(dt)
             local parts = {}
             for name, p in pairs(game.players) do
                 if game.online[name] then
-                    parts[#parts + 1] = name .. ":" .. math.floor(p.x) .. ":" .. math.floor(p.y)
+                    parts[#parts + 1] = name .. ":" .. math.floor(p.x) .. ":" .. math.floor(p.y) .. ":" .. math.floor(p.z or 0)
                 end
             end
             fastBroadcast("pos," .. table.concat(parts, ","))
@@ -372,15 +390,15 @@ function network.update(dt)
                     -- (kendi oyuncum için ayrıca tahmin yürütülür).
                     local seen = {}
                     for entry in string.gmatch(rest, "[^,]+") do
-                        local name, x, y = string.match(entry, "^([%w_]+):(%-?%d+):(%-?%d+)$")
+                        local name, x, y, z = string.match(entry, "^([%w_]+):(%-?%d+):(%-?%d+):?(%d*)$")
                         if name and x and y then
-                            x, y = tonumber(x), tonumber(y)
+                            x, y, z = tonumber(x), tonumber(y), tonumber(z) or 0
                             seen[name] = true
                             local p = game.players[name]
                             if p == nil then
-                                game.players[name] = { x = x, y = y, tx = x, ty = y }
+                                game.players[name] = { x = x, y = y, tx = x, ty = y, z = z, tz = z }
                             else
-                                p.tx, p.ty = x, y
+                                p.tx, p.ty, p.tz = x, y, z
                             end
                             game.online[name] = true
                         end
@@ -431,6 +449,10 @@ function network.update(dt)
                     if layer then
                         world.deserializeDamage(layer, list)
                     end
+                end
+
+                if kind == "mods" then
+                    game.readSettingsText(rest)
                 end
 
                 if kind == "denied" then
@@ -530,6 +552,7 @@ function network.update(dt)
                             event.peer:send("damages," .. layer .. ":" .. world.serializeDamage(layer))
                         end
                         event.peer:send("time," .. game.timeMessage())
+                        event.peer:send("mods," .. game.settingsText())
                         for key, crop in pairs(game.crops) do
                             local r, c = string.match(key, "^(%d+),(%d+)$")
                             event.peer:send(string.format("crop,%d:%d:%s:%d", r, c, crop.seed, crop.stage))
@@ -553,9 +576,26 @@ function network.update(dt)
                 if kind == "keys" then
                     local name = nameByConn[event.peer:index()]
                     if name then
-                        local w, s, a, d = string.match(rest, "(%d),(%d),(%d),(%d)")
-                        game.keys[name] = { w = tonumber(w), s = tonumber(s), a = tonumber(a), d = tonumber(d) }
+                        local w, s, a, d, j = string.match(rest, "(%d),(%d),(%d),(%d),?(%d?)")
+                        game.keys[name] = { w = tonumber(w), s = tonumber(s), a = tonumber(a), d = tonumber(d), j = tonumber(j) or 0 }
                         game.keysAt[name] = game.netClock
+                    end
+                end
+
+                if kind == "setting" then
+                    local name = nameByConn[event.peer:index()]
+                    local key, v = string.match(rest, "^([%w_]+):([01])$")
+                    if name and key and game.modMenu then
+                        game.setSetting(key, v == "1")
+                    end
+                end
+
+                if kind == "give" then
+                    local name = nameByConn[event.peer:index()]
+                    local item, count = string.match(rest, "^([%w_]+):(%d+)$")
+                    count = tonumber(count)
+                    if name and item and game.modMenu and items.list[item] and count >= 1 and count <= 1000 then
+                        game.giveOrDrop(name, item, count)
                     end
                 end
 
