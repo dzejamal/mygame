@@ -375,20 +375,7 @@ function world.drawTops(left, top, width, height)
                 local block = blocks.list[id]
                 local wall = block.wallSprite and autotile.wallSheet(block.wallSprite)
                 local picture = block.topSprite and autotile.picture(block.topSprite)
-                local tall = block.tallSprite and autotile.tallSheet(block.tallSprite)
-                if tall then
-                    if tall.top then
-                        local shade = 1
-                        local dmg = world.damage.elevation[(r - 1) * world.cols + c]
-                        if dmg then
-                            shade = 1 - 0.6 * dmg / block.health
-                        end
-                        local scale = world.size / tall.fw
-                        love.graphics.setColor(shade, shade, shade)
-                        love.graphics.draw(tall.image, tall.top, (c - 1) * world.size, (r - 1) * world.size - tall.topH * scale, 0, scale, scale)
-                        love.graphics.setColor(1, 1, 1, 1)
-                    end
-                elseif wall and wall.top[1] then
+                if wall and wall.top[1] then
                     -- duvarın yukarı taşan kısmı: üst satırlar önce, alt satırlar sonra çizilir (alttaki duvar üsttekinin altını örter)
                     local piece = autotile.wallPiece(c > 1 and layer[r][c - 1] == id, c < world.cols and layer[r][c + 1] == id)
                     local shade = 1
@@ -435,11 +422,46 @@ function world.drawTops(left, top, width, height)
                 end
             end
         end
+
+        -- 2. geçiş: boy sprite üstleri (chest, streetlamp). Bu satırın ağaç tepelerinden SONRA biriktirilir:
+        -- aynı satırda lamba üstü ağacın üstünde; lamba ağacın alt satırındaysa üstünde, üst satırındaysa altında çizilir.
+        for c = c1, c2 do
+            local id = layer[r][c]
+            if id ~= 0 then
+                local block = blocks.list[id]
+                local tall = block.tallSprite and autotile.tallSheet(block.tallSprite)
+                if tall and tall.top then
+                    local shade = 1
+                    local dmg = world.damage.elevation[(r - 1) * world.cols + c]
+                    if dmg then
+                        shade = 1 - 0.6 * dmg / block.health
+                    end
+                    local scale = world.size / tall.fw
+                    np = np + 1
+                    local e = pics[np]
+                    if e == nil then
+                        e = {}
+                        pics[np] = e
+                    end
+                    e.image = tall.image
+                    e.q = tall.top
+                    e.x = (c - 1) * world.size
+                    e.y = (r - 1) * world.size - tall.topH * scale
+                    e.s = scale
+                    e.cr, e.cg, e.cb = shade, shade, shade
+                    e.a = 1
+                end
+            end
+        end
     end
     for i = 1, np do
         local e = pics[i]
-        love.graphics.setColor(1, 1, 1, e.a)
-        love.graphics.draw(e.image, e.x, e.y, 0, e.s, e.s)
+        love.graphics.setColor(e.cr or 1, e.cg or 1, e.cb or 1, e.a or 1)
+        if e.q then
+            love.graphics.draw(e.image, e.q, e.x, e.y, 0, e.s, e.s)
+        else
+            love.graphics.draw(e.image, e.x, e.y, 0, e.s, e.s)
+        end
     end
     love.graphics.setColor(1, 1, 1, 1)
     world.drawFx()
