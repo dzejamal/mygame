@@ -10,7 +10,7 @@ blocks.layers = registry.layers
 
 -- save'e yazılan ve ağdan gönderilen katmanlar.
 -- base her açılışta kodla doldurulur, o yüzden burada yok.
-blocks.syncLayers = { "ground", "elevation" }
+blocks.syncLayers = { "ground", "floor", "elevation" }
 
 blocks.list = registry.blocks       -- blocks.list[id]
 

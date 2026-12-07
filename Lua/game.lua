@@ -491,15 +491,7 @@ function game.place(name, r, c)
     end
     local block = blocks.byName[item.places]
 
-    local cur = world.get(block.layer, r, c)
-    if cur ~= 0 then
-        -- zemin kaplama bloğu (ör. ahşap zemin): hücrede yalnızca 'replaces' ile gösterilen blok varsa onun yerine konur
-        local curBlock = blocks.list[cur]
-        if not (block.replaces and curBlock and curBlock.name == block.replaces) then
-            return false
-        end
-    end
-    if world.fxBusy(r, c) then
+    if world.get(block.layer, r, c) ~= 0 or world.fxBusy(r, c) then
         return false
     end
     if block.solid and (game.overlapsPlayer(r, c) or game.dropInCell(r, c)) then

@@ -19,7 +19,7 @@ registry.recipeList = {} -- tarifler content.lua'da yazıldığı sırayla
 registry.veinSpawns = {} -- maden damarı dağılımı (veinspawn satırları)
 registry.processors = {}  -- registry.processors[istasyon] = { fuel = yakıtEşyası ya da nil }   (kendi slotları olan istasyonlar)
 registry.processing = {}  -- registry.processing[istasyon][girişEşyası] = { output=, time=, fuel=, inCount=, yield= }
-registry.layers = { "base", "ground", "elevation" }   -- çizim sırası (alttan üste)
+registry.layers = { "base", "ground", "floor", "elevation" }   -- çizim sırası (alttan üste); floor = zemin kaplama (çimenin üstünde, duvarın altında)
 
 -- kategori kodları (id'nin son iki hanesi)
 registry.codes = {
@@ -303,7 +303,7 @@ local function addBlock(d, category)
         layerOk = layerOk or l == d.layer
     end
     if not layerOk then
-        fail("'" .. d.name .. "' katmanı base, ground veya elevation olmalı (verilen: " .. tostring(d.layer) .. ")")
+        fail("'" .. d.name .. "' katmanı base, ground, floor veya elevation olmalı (verilen: " .. tostring(d.layer) .. ")")
     end
     if type(d.solid) ~= "boolean" then
         fail("'" .. d.name .. "' için solid true ya da false olmalı")
@@ -422,19 +422,6 @@ function registry.tileset(blockName, path)
     block.tileset = path
 end
 
--- zemin kaplama: replaces("wooden_floor", "grass")  -> bu blok sağ tıkla konurken hedef hücrede
--- yalnızca belirtilen blok varsa ONUN YERİNE konur (ör. çimenin üstüne ahşap zemin serilir).
--- Yazılmazsa blok yalnızca boş hücreye konur.
-function registry.replaces(blockName, targetName)
-    local block = registry.byName[blockName]
-    if block == nil then
-        fail("replaces('" .. tostring(blockName) .. "'): böyle bir blok yok (önce bloğu tanımla)")
-    end
-    if registry.byName[targetName] == nil then
-        fail("replaces('" .. blockName .. "'): kapatılacağı blok yok: " .. tostring(targetName))
-    end
-    block.replaces = targetName
-end
 
 -- işlem istasyonu: processor("furnace", "coal")  -> o istasyon blok envanteri olur (giriş / yakıt / çıkış). Yakıtsız: processor("fermentationbarrel")
 function registry.processor(station, fuel)
@@ -458,8 +445,8 @@ end
 function registry.ground(...)
     local d = readArgs({ "id", "name", "layer", "color", "health", "tool", "drop", "label", "stack" }, ...)
     d.solid = false
-    if d.layer ~= "base" and d.layer ~= "ground" then
-        fail("zemin '" .. tostring(d.name) .. "' katmanı base ya da ground olmalı")
+    if d.layer ~= "base" and d.layer ~= "ground" and d.layer ~= "floor" then
+        fail("zemin '" .. tostring(d.name) .. "' katmanı base, ground ya da floor olmalı")
     end
     addBlock(d, "grounds")
 end
