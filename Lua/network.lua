@@ -547,7 +547,7 @@ function network.update(dt)
                         nameByConn[event.peer:index()] = rest
                         peerByName[rest] = event.peer
                         game.online[rest] = true
-                        for _, layer in ipairs({ "ground", "elevation" }) do
+                        for _, layer in ipairs({ "ground", "floor", "elevation" }) do
                             event.peer:send("world," .. layer .. ":" .. world.serializeLayer(layer))
                             event.peer:send("damages," .. layer .. ":" .. world.serializeDamage(layer))
                         end

@@ -37,7 +37,7 @@ function world.load()
     for _, name in ipairs(blocks.layers) do
         world.layers[name] = emptyLayer(0)
     end
-    world.damage = { ground = {}, elevation = {} }
+    world.damage = { ground = {}, floor = {}, elevation = {} }
     for r = 1, world.rows do
         for c = 1, world.cols do
             world.layers.base[r][c] = blocks.byName["dirt"].id
@@ -304,6 +304,10 @@ function world.target(r, c)
             return "elevation", e
         end
         return nil
+    end
+    local f = world.layers.floor[r][c]
+    if f ~= 0 and blocks.list[f].health then
+        return "floor", f
     end
     local g = world.layers.ground[r][c]
     if g ~= 0 and blocks.list[g].health then

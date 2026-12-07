@@ -274,9 +274,8 @@ R.tileset("dirt", "Assets/Sprites/Dirt.png")   -- toprak artık resimle çizilir
 R.tileset("grass", "Assets/Sprites/Grass.png")   -- grass artık resimle çizilir (komşulara göre köşe/kenar seçilir)
 ground( 417, "farmland", "ground", { 0.38, 0.25, 0.14 })   -- kürekle sürülmüş toprak (tohum buraya ekilir)
 R.tileset("farmland", "Assets/Sprites/FarmingGround.png")   -- Grass ile aynı 4x4 düzen: komşulara göre köşe/kenar seçilir
-ground( 517, "wooden_floor", "ground", { 0.55, 0.42, 0.25 }, 30, "axe", nil, "wflr")   -- ahşap zemin: çimenin üstüne sağ tıkla serilir, balta ile kırılır (çizim sırası: toprak < çimen/zemin < duvar)
+ground( 517, "wooden_floor", "floor", { 0.55, 0.42, 0.25 }, 30, "axe", nil, "wflr")   -- ahşap zemin: floor katmanı (çimenin ÜSTÜNDE, duvarın ALTINDA); sağ tıkla serilir, balta ile kırılır; altındaki çimen bozulmaz
 R.tileset("wooden_floor", "Assets/Sprites/WoodenFloor.png")   -- Grass ile aynı 4x4 düzen (16 tile): komşulara göre köşe/kenar seçilir
-R.replaces("wooden_floor", "grass")   -- sağ tık: yalnızca çimenin yerine ya da boş zemin hücresine konur (su ve farmland reddedilir)
 ground( 317, "sand_ground", "ground", { 0.9, 0.82, 0.55 }, 30, "shovel", "sand", "sand")   -- kırılınca sand düşer
 
 -- ---- 18 doğal bloklar --------------------------------------------------------------
