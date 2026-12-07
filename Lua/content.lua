@@ -301,6 +301,7 @@ block { id = 90001, name = "lake", layer = "elevation", color = { 0.2, 0.4, 0.8 
 lamp(127,     "electriclamp", { 1.0, 0.95, 0.6 },   30, "pickaxe", "lamp", 8, 230)
 lamp(327,     "lantern",      { 0.95, 0.75, 0.3 },  20, "pickaxe", "lntr", 4, 150)
 lamp(427,     "streetlamp",   { 0.8, 0.8, 0.5 },    40, "pickaxe", "stlp", 4, 280)
+R.tallSprite("streetlamp", "Assets/Sprites/StreetLamp.png")   -- 16x48: alt 16 piksel hücreye oturur, üst 32 yukarı taşar (chest ile aynı mantık: karakter üst kısım içinden geçer, yaprak arkası gibi çizilir)
 
 -- YENİDEN DOĞMA: regrow(blok, saniye)   kırılınca o kadar sonra aynı yerde tekrar çıkar
 regrow("tree", 600)
