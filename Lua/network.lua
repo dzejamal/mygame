@@ -595,7 +595,7 @@ function network.update(dt)
                     local item, count = string.match(rest, "^([%w_]+):(%d+)$")
                     count = tonumber(count)
                     if name and item and game.modMenu and items.list[item] and count >= 1 and count <= 1000 then
-                        game.giveOrDrop(name, item, count)
+                        game.modGive(name, item, count)
                     end
                 end
 

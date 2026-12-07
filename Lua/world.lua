@@ -840,7 +840,7 @@ function world.draw(left, top, width, height)
                         love.graphics.rectangle("fill", (c - 1) * world.size, (r - 1) * world.size, world.size, world.size)
                     end
                     -- craft istasyonlarının üstüne kısa etiket (hangisi olduğu görünsün)
-                    if (block.station or block.vein or block.door or block.light or block.grave) and not block.tallSprite then
+                    if (block.station or block.vein or block.door or block.light or block.grave) and not tall then
                         love.graphics.setColor(1, 1, 1)
                         love.graphics.print(block.label, (c - 1) * world.size + 2, (r - 1) * world.size + 9)
                     end

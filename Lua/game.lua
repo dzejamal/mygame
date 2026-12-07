@@ -769,6 +769,16 @@ local function giveOrDrop(name, itemName, count)
 end
 game.giveOrDrop = giveOrDrop
 
+-- mod menüsü: sadece envantere SIĞAN kadarını verir (500 kazma istenince 500 yere düşen eşya + ağ trafiği olmasın)
+function game.modGive(name, itemName, count)
+    if items.list[itemName] == nil or game.players[name] == nil or game.isDead(name)
+        or type(count) ~= "number" or count < 1 then
+        return false
+    end
+    game.addToInventory(name, itemName, math.min(math.floor(count), 1000))
+    return true
+end
+
 local function jobChanged(name)
     if game.onInventory then
         game.onInventory(name)
@@ -1356,6 +1366,7 @@ function game.ensurePlayer(name)
         p.selected = 1
     end
     if not isNew then
+        p.z, p.vz, p.slide, p.jHeld, p.jdx, p.jdy = nil, nil, nil, nil, nil, nil   -- zıplama durumu save'de kalmasın
         game.unstick(name)       -- çevrimdışıyken üstüne blok konduysa duvarda kalma
     end
 

@@ -1238,7 +1238,7 @@ local function updateNeeds(dt)
                 p.food = math.max(0, p.food - 100 / game.foodSeconds * dt)
                 p.water = math.max(0, p.water - 100 / game.waterSeconds * dt)
             end
-            if p.food <= 0 or p.water <= 0 then
+            if game.settings.hunger and (p.food <= 0 or p.water <= 0) then
                 p.starveAcc = (p.starveAcc or 0) + game.starveDamage * dt
                 if p.starveAcc >= 1 then
                     p.starveAcc = p.starveAcc - 1

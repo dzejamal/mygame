@@ -81,7 +81,7 @@ local function give(name, count)
     if network.isClient() then
         network.sendGive(name, count)
     else
-        game.giveOrDrop(game.me, name, count)
+        game.modGive(game.me, name, count)
     end
 end
 
