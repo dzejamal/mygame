@@ -209,6 +209,10 @@ station(821, "electronicsbench",   "Electronics Bench",  { 0.2, 0.55, 0.35 },   
 station(921, "tailoringtable",     "Tailoring Table",    { 0.7, 0.35, 0.6 },     40, "axe",     "tlr")
 R.tallSprite("crafttable", "Assets/Sprites/CraftTable.png")   -- 16x32: alt 16 piksel hücreye oturur, üstü yukarı taşar
 R.tallSprite("furnace", "Assets/Sprites/Furnace.png")   -- craft table ile aynı mantık (alt 16 hücreye oturur, üstü yukarı taşar, gölgesi var)
+R.tallSprite("gunsmithtable", "Assets/Sprites/GunSmithingTable.png")         -- craft table ile aynı mantık (16x32)
+R.tallSprite("ammosmithtable", "Assets/Sprites/AmmoSmithingTable.png")       -- craft table ile aynı mantık (16x32)
+R.tallSprite("electronicsbench", "Assets/Sprites/ElectronicsBench.png")      -- craft table ile aynı mantık (16x32)
+R.tallSprite("attachmentbench", "Assets/Sprites/GunAttachmentBench.png")     -- craft table ile aynı mantık (16x32)
 
 -- İŞLEM İSTASYONLARI: kendi slotları vardır (giriş / yakıt / çıkış), sen uzaktayken de çalışır.
 -- processor(istasyon, yakıtEşyası)  yakıt yazmazsan yakıt gerekmez.
